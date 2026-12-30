@@ -1,0 +1,24 @@
+engine:
+  - changed-files:
+      - any-glob-to-any-file: runeocr/engine/**
+api:
+  - changed-files:
+      - any-glob-to-any-file: [runeocr/api.py, runeocr/reader.py, runeocr/__init__.py, runeocr/__main__.py]
+tests:
+  - changed-files:
+      - any-glob-to-any-file: tests/**
+benchmarks:
+  - changed-files:
+      - any-glob-to-any-file: benchmarks/**
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ["**/*.md", docs/**]
+ci:
+  - changed-files:
+      - any-glob-to-any-file: .github/**
+docker:
+  - changed-files:
+      - any-glob-to-any-file: [deployment/**, .dockerignore]
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file: [pyproject.toml, uv.lock]

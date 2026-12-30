@@ -1,0 +1,83 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: python, actions
+      - uses: github/codeql-action/analyze@v4
+
+  trivy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [repository, image]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image (never pushed)
+        if: matrix.target == 'image'
+        run: docker build -f deployment/Dockerfile -t runeocr:scan .
+      - name: Report vulnerabilities and secrets
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: ${{ matrix.target == 'image' && 'image' || 'fs' }}
+          image-ref: ${{ matrix.target == 'image' && 'runeocr:scan' || '' }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: sarif
+          output: trivy.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: github.event_name != 'pull_request'
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-${{ matrix.target }}
+      - name: Fail on fixable critical findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: ${{ matrix.target == 'image' && 'image' || 'fs' }}
+          image-ref: ${{ matrix.target == 'image' && 'runeocr:scan' || '' }}
+          scanners: vuln,secret
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --no-dev
+      - name: Fail on copyleft licenses
+        run: >
+          uvx pip-licenses --python=.venv/bin/python --from=mixed --ignore-packages runeocr scipy
+          --partial-match --fail-on="GPL;General Public License;Affero;SSPL;Server Side Public License"

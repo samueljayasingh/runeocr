@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y libgl1 libglib2.0-0 libgomp1 && rm -rf 
 WORKDIR /app
 
 RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY runeocr runeocr
 COPY scripts scripts
 RUN pip install --no-cache-dir -e .
