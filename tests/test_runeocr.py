@@ -1,5 +1,6 @@
 import io
 import os
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -58,3 +59,10 @@ def test_reads_text(fmt, model):
 def test_reads_with_tables():
     res = client.post("/ocr?format=markdown", files={"file": ("a.png", _page("PNG"))})
     assert res.status_code == 200 and "Quarterly" in res.text
+
+
+def test_versions_match():
+    from runeocr.engine.version import __version__ as engine_version
+
+    project = tomllib.loads(Path(__file__).parents[1].joinpath("pyproject.toml").read_text())["project"]
+    assert runeocr.__version__ == engine_version == project["version"]
