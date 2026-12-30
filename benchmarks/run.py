@@ -12,7 +12,15 @@ HERE = Path(__file__).parent
 CATEGORIES = {"invoice": "Receipts", "form": "Scanned forms", "real_life": "Street photos"}
 
 DETECTORS = ["db_mobilenet_v3_large", "db_resnet50", "fast_tiny", "fast_base", "linknet_resnet18", "linknet_resnet50"]
-RECOGNIZERS = ["crnn_mobilenet_v3_small", "crnn_vgg16_bn", "viptr_tiny", "vitstr_small", "sar_resnet31", "master", "parseq"]
+RECOGNIZERS = [
+    "crnn_mobilenet_v3_small",
+    "crnn_vgg16_bn",
+    "viptr_tiny",
+    "vitstr_small",
+    "sar_resnet31",
+    "master",
+    "parseq",
+]
 PRESETS = {"fast": ("db_mobilenet_v3_large", "crnn_mobilenet_v3_small"), "accurate": ("fast_base", "parseq")}
 
 
@@ -97,13 +105,20 @@ def run(root: Path, per_category: int) -> None:
     import torch
 
     pages = sample(root, per_category)
-    pairs = dict.fromkeys([(d, "parseq") for d in DETECTORS] + [("db_resnet50", r) for r in RECOGNIZERS] + list(PRESETS.values()))
+    pairs = dict.fromkeys(
+        [(d, "parseq") for d in DETECTORS] + [("db_resnet50", r) for r in RECOGNIZERS] + list(PRESETS.values())
+    )
     cpu = platform.processor() or platform.machine()
     try:
         cpu = re.search(r"model name\s*:\s*(.+)", Path("/proc/cpuinfo").read_text()).group(1)
     except (OSError, AttributeError):
         pass
-    report = {"cpu": cpu, "threads": torch.get_num_threads(), "pages": {c: len(p) for c, p in pages.items()}, "runs": []}
+    report = {
+        "cpu": cpu,
+        "threads": torch.get_num_threads(),
+        "pages": {c: len(p) for c, p in pages.items()},
+        "runs": [],
+    }
     for det, reco in pairs:
         entry = {"det": det, "reco": reco, **evaluate(root, pages, det, reco)}
         report["runs"].append(entry)
@@ -137,8 +152,10 @@ def plot() -> None:
         runs = {r[key]: r for r in report["runs"] if r[fixed_key] == fixed}
         names = sorted((n for n in names if n in runs), key=lambda n: runs[n]["f1"])
         fig, axes = plt.subplots(1, 2, figsize=(11, 0.46 * len(names) + 1.4), sharey=True, facecolor="#fcfcfb")
-        panels = [("Word F1 (higher is better)", [runs[n]["f1"] for n in names], "{:.3f}"),
-                  ("Seconds per page on CPU (lower is better)", [runs[n]["seconds_per_page"] for n in names], "{:.2f}s")]
+        panels = [
+            ("Word F1 (higher is better)", [runs[n]["f1"] for n in names], "{:.3f}"),
+            ("Seconds per page on CPU (lower is better)", [runs[n]["seconds_per_page"] for n in names], "{:.2f}s"),
+        ]
         for ax, (label, values, fmt) in zip(axes, panels):
             bars = ax.barh(names, values, height=0.62, color=blue)
             ax.bar_label(bars, labels=[fmt.format(v) for v in values], padding=4, color=ink, fontsize=9)
@@ -157,7 +174,9 @@ def plot() -> None:
         add_logo(HERE / name)
 
     chart("detection.png", "Text detection models (recognition: parseq)", "det", "reco", "parseq", DETECTORS)
-    chart("recognition.png", "Text recognition models (detection: db_resnet50)", "reco", "det", "db_resnet50", RECOGNIZERS)
+    chart(
+        "recognition.png", "Text recognition models (detection: db_resnet50)", "reco", "det", "db_resnet50", RECOGNIZERS
+    )
 
 
 if __name__ == "__main__":

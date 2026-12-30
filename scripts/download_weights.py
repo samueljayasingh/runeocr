@@ -22,9 +22,12 @@ GROUPS = [
 
 
 DEFAULT_ARCHS = {
-    "db_mobilenet_v3_large", "crnn_mobilenet_v3_small",
-    "fast_base", "parseq",
-    "lw_detr_s", "tablecenternet",
+    "db_mobilenet_v3_large",
+    "crnn_mobilenet_v3_small",
+    "fast_base",
+    "parseq",
+    "lw_detr_s",
+    "tablecenternet",
 }
 
 

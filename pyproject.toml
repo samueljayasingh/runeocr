@@ -53,6 +53,10 @@ exclude = ["runeocr/models"]
 include = ["/runeocr", "/README.md", "/pyproject.toml"]
 exclude = ["/runeocr/models"]
 
+[tool.ruff]
+line-length = 120
+extend-exclude = ["runeocr/engine", "*.md"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

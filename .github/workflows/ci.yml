@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,10 +18,60 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run ruff check benchmarks runeocr/*.py tests scripts
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  test:
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
       - uses: actions/cache@v4
         with:
           path: runeocr/models
           key: weights-${{ hashFiles('scripts/download_weights.py', 'runeocr/engine/utils/data.py') }}
+          enableCrossOsArchive: true
       - run: uv run python scripts/download_weights.py
       - run: uv run pytest -q
+
+  package:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv build
+      - run: uvx twine check dist/*
+      - name: Check that the built package installs and imports
+        run: |
+          uv venv /tmp/check
+          uv pip install -p /tmp/check --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match dist/*.whl
+          cd /tmp && /tmp/check/bin/python -c "import runeocr.api" && /tmp/check/bin/runeocr --version
+
+  docker:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image (never pushed)
+        run: docker build -f deployment/Dockerfile -t runeocr:ci .
+      - name: Start it and read a page
+        run: |
+          docker run -d --name runeocr -p 8001:8001 runeocr:ci
+          curl -sf --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8001/health
+          curl -sf -F file=@docs/media/rebuild.png "http://localhost:8001/ocr?format=markdown" | tee result.md
+          grep -q Quarterly result.md
+      - if: failure()
+        run: docker logs runeocr

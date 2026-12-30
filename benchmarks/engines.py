@@ -16,8 +16,13 @@ from pathlib import Path
 from benchmarks.run import CATEGORIES, add_logo, ground_truth, sample, scores, tokens
 
 RESULTS = Path(__file__).parent / "engines.json"
-LABELS = {"runeocr-fast": "RuneOCR fast", "runeocr-accurate": "RuneOCR accurate", "tesseract": "Tesseract",
-          "easyocr": "EasyOCR", "paddleocr": "PaddleOCR"}
+LABELS = {
+    "runeocr-fast": "RuneOCR fast",
+    "runeocr-accurate": "RuneOCR accurate",
+    "tesseract": "Tesseract",
+    "easyocr": "EasyOCR",
+    "paddleocr": "PaddleOCR",
+}
 
 
 def runeocr_engine(model: str):
@@ -40,7 +45,9 @@ def tesseract_engine():
     from PIL import Image
 
     def read(path: Path):
-        data = pytesseract.image_to_data(Image.open(path).convert("RGB"), lang="eng", output_type=pytesseract.Output.DICT)
+        data = pytesseract.image_to_data(
+            Image.open(path).convert("RGB"), lang="eng", output_type=pytesseract.Output.DICT
+        )
         for text, x, y, w, h in zip(data["text"], data["left"], data["top"], data["width"], data["height"]):
             yield text, x + w / 2, y + h / 2
 
@@ -64,8 +71,9 @@ def easyocr_engine():
 def paddleocr_engine():
     import paddleocr
 
-    model = paddleocr.PaddleOCR(lang="en", use_doc_orientation_classify=False, use_doc_unwarping=False,
-                                use_textline_orientation=False)
+    model = paddleocr.PaddleOCR(
+        lang="en", use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False
+    )
 
     def read(path: Path):
         for result in model.predict(str(path)):
@@ -75,8 +83,13 @@ def paddleocr_engine():
     return read, paddleocr.__version__
 
 
-ENGINES = {"runeocr-fast": lambda: runeocr_engine("fast"), "runeocr-accurate": lambda: runeocr_engine("accurate"),
-           "tesseract": tesseract_engine, "easyocr": easyocr_engine, "paddleocr": paddleocr_engine}
+ENGINES = {
+    "runeocr-fast": lambda: runeocr_engine("fast"),
+    "runeocr-accurate": lambda: runeocr_engine("accurate"),
+    "tesseract": tesseract_engine,
+    "easyocr": easyocr_engine,
+    "paddleocr": paddleocr_engine,
+}
 
 
 def evaluate(name: str, root: Path, per_category: int) -> None:
@@ -92,9 +105,11 @@ def evaluate(name: str, root: Path, per_category: int) -> None:
             words = list(read(image))
             seconds.append(time.perf_counter() - start)
             found = Counter(
-                token for text, x, y in words
+                token
+                for text, x, y in words
                 if not any(a <= x <= c and b <= y <= d for a, b, c, d in ignore)
-                for token in tokens(text))
+                for token in tokens(text)
+            )
             hit += sum((found & truth).values())
             got += sum(found.values())
             want += sum(truth.values())
@@ -104,8 +119,13 @@ def evaluate(name: str, root: Path, per_category: int) -> None:
     report = json.loads(RESULTS.read_text()) if RESULTS.exists() else {}
     report[name] = entry
     RESULTS.write_text(json.dumps(report, indent=2))
-    print(name, version, " ".join(f"{entry[c]['f1']:.3f}" for c in CATEGORIES),
-          f"avg={entry['f1']:.3f} {entry['seconds_per_page']:.2f}s/page", flush=True)
+    print(
+        name,
+        version,
+        " ".join(f"{entry[c]['f1']:.3f}" for c in CATEGORIES),
+        f"avg={entry['f1']:.3f} {entry['seconds_per_page']:.2f}s/page",
+        flush=True,
+    )
 
 
 def plot() -> None:
@@ -121,8 +141,9 @@ def plot() -> None:
 
     for name in names:
         x, y = report[name]["seconds_per_page"], report[name]["f1"]
-        scatter.scatter(x, y, s=110, color=red if name.startswith("runeocr") else grey,
-                        edgecolors=paper, linewidths=2, zorder=3)
+        scatter.scatter(
+            x, y, s=110, color=red if name.startswith("runeocr") else grey, edgecolors=paper, linewidths=2, zorder=3
+        )
         scatter.annotate(LABELS[name], (x, y), xytext=(8, 6), textcoords="offset points", color=ink, fontsize=9)
     scatter.set_title("Accuracy against speed (up and left is better)", color=muted, fontsize=10, loc="left")
     scatter.set_xlabel("Seconds per page on CPU", color=muted, fontsize=9)
