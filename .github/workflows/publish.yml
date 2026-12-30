@@ -1,0 +1,52 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: startsWith(github.event.release.tag_name, 'v')
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Check that the tag matches the package version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "$TAG" = "v$(uv version --short)"
+      - name: Make README links work on PyPI
+        run: |
+          raw=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA
+          blob=https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA
+          sed -i -E "s#(src=\"|!\[[^]]*\]\()(docs|benchmarks)/#\1$raw/\2/#g; s#\]\(\.env\.example\)#]($blob/.env.example)#g" README.md
+      - run: uv build
+      - name: Check that the built package installs and imports
+        run: |
+          uv venv /tmp/check
+          uv pip install -p /tmp/check --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match dist/*.whl
+          cd /tmp && /tmp/check/bin/python -c "import runeocr.api" && /tmp/check/bin/runeocr --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

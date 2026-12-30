@@ -34,6 +34,12 @@ uv run python scripts/download_weights.py
 
 The model weights are downloaded from the [`weights-v1` release](https://github.com/samueljayasingh/runeocr/releases/tag/weights-v1).
 
+Or install the package (this downloads the models on first use):
+
+```bash
+pip install runeocr
+```
+
 ## Quick tour
 
 ### Read a document
