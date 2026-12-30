@@ -33,7 +33,7 @@ jobs:
           uv venv /tmp/check
           uv pip install -p /tmp/check --index https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match dist/*.whl
           cd /tmp && /tmp/check/bin/python -c "import runeocr.api" && /tmp/check/bin/runeocr --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
