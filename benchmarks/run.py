@@ -111,6 +111,19 @@ def run(root: Path, per_category: int) -> None:
         print(f"{det:24} {reco:24} f1={entry['f1']:.3f}  {entry['seconds_per_page']:.2f}s/page", flush=True)
 
 
+def add_logo(path: Path) -> None:
+    from PIL import Image
+
+    chart = Image.open(path).convert("RGB")
+    logo = Image.open(HERE.parent / "docs" / "media" / "logo.png").convert("RGB")
+    height = 110
+    logo = logo.resize((round(logo.width * height / logo.height), height), Image.Resampling.LANCZOS)
+    out = Image.new("RGB", (chart.width, chart.height + height), logo.getpixel((2, 2)))
+    out.paste(logo, (0, 0))
+    out.paste(chart, (0, height))
+    out.save(path)
+
+
 def plot() -> None:
     import matplotlib
 
@@ -141,6 +154,7 @@ def plot() -> None:
         fig.tight_layout()
         fig.savefig(HERE / name, dpi=150)
         plt.close(fig)
+        add_logo(HERE / name)
 
     chart("detection.png", "Text detection models (recognition: parseq)", "det", "reco", "parseq", DETECTORS)
     chart("recognition.png", "Text recognition models (detection: db_resnet50)", "reco", "det", "db_resnet50", RECOGNIZERS)
