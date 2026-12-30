@@ -1,0 +1,37 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'samueljayasingh/runeocr'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.html_url }}
+    steps:
+      - id: update
+        uses: dependabot/fetch-metadata@v2
+      # Without required checks, --auto would merge before CI has finished.
+      - name: Make sure main requires checks
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/rules/branches/main" --jq '[.[] | select(.type == "required_status_checks")] | length')
+          if [ "$count" = 0 ]; then
+            echo "::error::main has no required checks. Import .github/rulesets/main.json first."
+            exit 1
+          fi
+      - name: Approve, and merge once every required check passes
+        if: steps.update.outputs.package-ecosystem == 'github_actions' || steps.update.outputs.update-type != 'version-update:semver-major'
+        run: |
+          gh pr review --approve "$PR"
+          gh pr merge --auto --squash "$PR"
+      - name: Leave major library updates to a person
+        if: github.event.action == 'opened' && steps.update.outputs.package-ecosystem != 'github_actions' && steps.update.outputs.update-type == 'version-update:semver-major'
+        run: gh pr comment "$PR" --body "Major version update, so it is not merged automatically. Try OCR on a few real pages, then merge or close."

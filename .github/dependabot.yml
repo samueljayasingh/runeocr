@@ -4,6 +4,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       python-minor:
         update-types: [minor, patch]
@@ -11,7 +13,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /deployment
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # a new Python version is adopted by hand, once PyTorch supports it
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

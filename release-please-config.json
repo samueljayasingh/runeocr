@@ -1,0 +1,15 @@
+{
+  "packages": {
+    ".": {
+      "release-type": "python",
+      "package-name": "runeocr",
+      "include-component-in-tag": false,
+      "bump-minor-pre-major": true,
+      "extra-files": [
+        "runeocr/__init__.py",
+        "runeocr/engine/version.py",
+        { "type": "toml", "path": "uv.lock", "jsonpath": "$.package[?(@.name.value=='runeocr')].version" }
+      ]
+    }
+  }
+}

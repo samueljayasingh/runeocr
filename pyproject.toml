@@ -39,6 +39,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/samueljayasingh/runeocr"
+Documentation = "https://samueljayasingh.github.io/runeocr/"
 Issues = "https://github.com/samueljayasingh/runeocr/issues"
 
 [project.scripts]
@@ -69,6 +70,9 @@ dev = [
     "matplotlib>=3.11.2",
     "pytest>=9.1.1",
     "ruff>=0.16.7",
+]
+docs = [
+    "mkdocs-material>=9.6",
 ]
 
 [[tool.uv.index]]

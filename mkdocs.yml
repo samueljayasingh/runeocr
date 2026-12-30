@@ -1,0 +1,29 @@
+site_name: RuneOCR
+site_description: Text, layout and tables from PDFs and images
+site_url: https://samueljayasingh.github.io/runeocr/
+repo_url: https://github.com/samueljayasingh/runeocr
+repo_name: samueljayasingh/runeocr
+edit_uri: edit/main/docs/
+theme:
+  name: material
+  logo: media/logo.png
+  palette:
+    - scheme: slate
+      primary: black
+      accent: red
+  features:
+    - navigation.sections
+    - content.code.copy
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.superfences
+nav:
+  - Home: index.md
+  - Installation: installation.md
+  - Quick start: quickstart.md
+  - Reference:
+      - Python API: python-api.md
+      - HTTP API: http-api.md
+      - Command line: cli.md
+  - Models and benchmarks: benchmarks.md
