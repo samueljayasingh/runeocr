@@ -1,0 +1,14 @@
+services:
+  runeocr:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile
+      secrets:
+        - hf_token
+    ports:
+      - "127.0.0.1:8001:8001"
+    restart: unless-stopped
+
+secrets:
+  hf_token:
+    environment: HF_TOKEN
