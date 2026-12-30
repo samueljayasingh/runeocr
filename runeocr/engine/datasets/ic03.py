@@ -1,9 +1,5 @@
-
-
-
-
 import os
-import xml.etree.ElementTree as ET  # nosec B405
+import xml.etree.ElementTree as ET
 from typing import Any
 
 import numpy as np
@@ -16,25 +12,6 @@ __all__ = ["IC03"]
 
 
 class IC03(VisionDataset):
-    """IC03 dataset from `"ICDAR 2003 Robust Reading Competitions: Entries, Results and Future Directions"
-    <http://www.iapr-tc11.org/mediawiki/index.php?title=ICDAR_2003_Robust_Reading_Competitions>`_.
-
-    .. image:: weights://
-        :align: center
-
-    >>> from runeocr.engine.datasets import IC03
-    >>> train_set = IC03(train=True, download=True)
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        train: whether the subset should be the training one
-        use_polygons: whether polygons should be considered as rotated bounding box (instead of straight ones)
-        recognition_task: whether the dataset should be used for recognition task
-        detection_task: whether the dataset should be used for detection task
-        **kwargs: keyword arguments from `VisionDataset`.
-    """
-
     TRAIN = (
         "http://www.iapr-tc11.org/dataset/ICDAR2003_RobustReading/TrialTrain/scene.zip",
         "9d86df514eb09dd693fb0b8c671ef54a0cfe02e803b1bbef9fc676061502eb94",
@@ -73,7 +50,6 @@ class IC03(VisionDataset):
         self.data: list[tuple[str | np.ndarray, str | dict[str, Any] | np.ndarray]] = []
         np_dtype = np.float32
 
-        # Load xml data
         tmp_root = (
             os.path.join(self.root, "SceneTrialTrain" if self.train else "SceneTrialTest") if sha256 else self.root
         )
@@ -83,13 +59,11 @@ class IC03(VisionDataset):
         for image in tqdm(iterable=xml_root, desc="Preparing and Loading IC03", total=len(xml_root)):
             name, _resolution, rectangles = image
 
-            # File existence check
             img_name = name.text
             if not img_name or not os.path.exists(os.path.join(tmp_root, img_name)):
                 raise FileNotFoundError(f"unable to locate {os.path.join(tmp_root, img_name or '')}")
 
             if use_polygons:
-                # (x, y) coordinates of top left, top right, bottom right, bottom left corners
                 _boxes = [
                     [
                         [float(rect.attrib["x"]), float(rect.attrib["y"])],
@@ -103,7 +77,6 @@ class IC03(VisionDataset):
                     for rect in rectangles
                 ]
             else:
-                # x_min, y_min, x_max, y_max
                 _boxes = [
                     [
                         float(rect.attrib["x"]),  # type: ignore[list-item]
@@ -114,10 +87,8 @@ class IC03(VisionDataset):
                     for rect in rectangles
                 ]
 
-            # filter images without boxes
             if len(_boxes) > 0:
                 boxes: np.ndarray = np.asarray(_boxes, dtype=np_dtype)
-                # Get the labels
                 labels = [lab.text for rect in rectangles for lab in rect if lab.text]
 
                 if recognition_task:

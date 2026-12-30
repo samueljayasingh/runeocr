@@ -1,35 +1,25 @@
-
-
-
-
 import re
 import string
 
 __all__ = ["VOCABS", "LATEX_TOKENS"]
 
 _BASE_VOCABS = {
-    # Latin
     "digits": string.digits,
     "ascii_letters": string.ascii_letters,
     "punctuation": string.punctuation,
     "currency": "£€¥¢฿",
-    # Cyrillic
     "generic_cyrillic_letters": "абвгдежзийклмнопрстуфхцчшщьюяАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЬЮЯ",
     "russian_cyrillic_letters": "ёыэЁЫЭ",
     "russian_signs": "ъЪ",
-    # Greek
     "ancient_greek": "αβγδεζηθικλμνξοπρστςυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ",
-    # Arabic & Persian
     "arabic_diacritics": "".join(["ً", "ٌ", "ٍ", "َ", "ُ", "ِ", "ّ", "ْ", "ٕ", "ٓ", "ٔ", "ٚ"]),
     "arabic_digits": "٠١٢٣٤٥٦٧٨٩",
-    # Extended Arabic-Indic digits - used by Persian, Urdu, Pashto, Sindhi, Uyghur and Kurdish
     "persian_digits": "۰۱۲۳۴۵۶۷۸۹",
     "arabic_letters": "ءآأؤإئابةتثجحخدذرزسشصضطظعغـفقكلمنهوىيٱ",
     "arabic_punctuation": "؟؛«»—،",
     "persian_letters": "پچژڢڤگکی",
     "pashto_letters": "ټډړږښځڅڼېۍګ",
     "sindhi_letters": "ڀٿٺٽڦڄڃڇڏڌڊڍڙڳڱڻھڪٻ",
-    # Bengali
     "bengali_consonants": "কখগঘঙচছজঝঞটঠডঢণতথদধনপফবভমযরলশষসহড়ঢ়য়ৰৱৼ",
     "bengali_vowels": "অআইঈউঊঋঌএঐওঔৠৡ",
     "bengali_digits": "০১২৩৪৫৬৭৮৯",
@@ -37,7 +27,6 @@ _BASE_VOCABS = {
     "bengali_virama": "্",
     "bengali_punctuation": "ঽৎ৽৺৻",
     "bengali_signs": "".join(["ঁ", "ং", "ঃ", "়"]),
-    # Gujarati
     "gujarati_consonants": "કખગઘઙચછજઝઞટઠડઢણતથદધનપફબભમયરલળવશષસહ",
     "gujarati_vowels": "અઆઇઈઉઊઋઌઍએઐઑઓઔ",
     "gujarati_digits": "૦૧૨૩૪૫૬૭૮૯",
@@ -71,7 +60,6 @@ _BASE_VOCABS = {
     "gujarati_virama": "્",
     "gujarati_punctuation": "ઽ॥",
     "gujarati_signs": "ૐ૰",
-    # Devanagari
     "devanagari_consonants": "कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहऴऩळक़ख़ग़ज़ड़ढ़फ़य़ऱॺॻॼॽॾ",
     "devanagari_vowels": "अआइईउऊऋऌऍऎएऐऑऒओऔॠॡॲऄॵॶॳॴॷॸॹ",
     "devanagari_digits": "०१२३४५६७८९",
@@ -105,7 +93,6 @@ _BASE_VOCABS = {
     "devanagari_virama": "्",
     "devanagari_punctuation": "।॥॰ऽꣲ",
     "devanagari_signs": "ॐ",
-    # Punjabi (Gurmukhi script)
     "punjabi_consonants": "ਕਖਗਘਙਚਛਜਝਞਟਠਡਢਣਤਥਦਧਨਪਫਬਭਮਯਰਲਵਸ਼ਸਹਖ਼ਗ਼ਜ਼ਫ਼ੜਲ਼",
     "punjabi_vowels": "ਅਆਇਈਉਊਏਐਓਔੲੳ",
     "punjabi_digits": "੦੧੨੩੪੫੬੭੮੯",
@@ -113,10 +100,7 @@ _BASE_VOCABS = {
     "punjabi_virama": "੍",
     "punjabi_punctuation": "।॥",
     "punjabi_signs": "ੴ",
-    # Tamil
     "tamil_consonants": "கஙசஞடணதநபமயரலவழளறன",
-    # Grantha letters: not part of the 18 core consonants, but standard in modern
-    # Tamil for Sanskrit/English loans (ஜன்னல், ஸ்ரீ, விஷயம்).
     "tamil_grantha": "ஜஶஷஸஹ",
     "tamil_vowels": "அஆஇஈஉஊஎஏஐஒஓஔ",
     "tamil_digits": "௦௧௨௩௪௫௬௭௮௯",
@@ -125,15 +109,13 @@ _BASE_VOCABS = {
     "tamil_punctuation": "௰௱௲",
     "tamil_signs": "ஃௐ",
     "tamil_fractions": "௳௴௵௶௷௸௹௺",
-    # Telugu
     "telugu_consonants": "కఖగఘఙచఛజఝఞటఠడఢణతథదధనపఫబభమయరఱలళవశషసహఴ",
-    "telugu_digits": "౦౧౨౩౪౫౬౭౮౯" + "౸౹౺౻",  # Telugu digits and fractional digits
+    "telugu_digits": "౦౧౨౩౪౫౬౭౮౯" + "౸౹౺౻",
     "telugu_vowels": "అఆఇఈఉఊఋఌఎఏఐఒఓఔౠౡ",
     "telugu_matras": "".join(["ా", "ి", "ీ", "ు", "ూ", "ృ", "ౄ", "ె", "ే", "ై", "ొ", "ో", "ౌ", "ౢ", "ౣ"]),
     "telugu_virama": "్",
     "telugu_punctuation": "ఽ",
     "telugu_signs": "".join(["ఁ", "ం", "ః"]),
-    # Kannada
     "kannada_consonants": "ಕಖಗಘಙಚಛಜಝಞಟಠಡಢಣತಥದಧನಪಫಬಭಮಯರಲವಶಷಸಹಳ",
     "kannada_vowels": "ಅಆಇಈಉಊಋೠಌೡಎಏಐಒಓಔ",
     "kannada_digits": "೦೧೨೩೪೫೬೭೮೯",
@@ -141,7 +123,6 @@ _BASE_VOCABS = {
     "kannada_virama": "್",
     "kannada_punctuation": "।॥ೱೲ",
     "kannada_signs": "".join(["ಂ", "ಃ", "ಁ"]),
-    # Sinhala
     "sinhala_consonants": "කඛගඝඞඟචඡජඣඤඥඦටඨඩඪණඬතථදධනඳපඵබභමඹයරලවශෂසහළෆ",
     "sinhala_vowels": "අආඇඈඉඊඋඌඍඎඏඐඑඒඓඔඕඖ",
     "sinhala_digits": "෦෧෨෩෪෫෬෭෮෯",
@@ -149,25 +130,20 @@ _BASE_VOCABS = {
     "sinhala_virama": "්",
     "sinhala_punctuation": "෴",
     "sinhala_signs": "".join(["ං", "ඃ"]),
-    # Malayalam
     "malayalam_consonants": "കഖഗഘങചഛജഝഞടഠഡഢണതഥദധനപഫബഭമയരറലളഴവശഷസഹ",
     "malayalam_vowels": "അആഇഈഉഊഋൠഌൡഎഏഐഒഓഔ",
     "malayalam_digits": "൦൧൨൩൪൫൬൭൮൯",
     "malayalam_matras": "".join(["ാ", "ി", "ീ", "ു", "ൂ", "ൃ", "ൄ", "ൢ", "ൣ", "െ", "േ", "ൈ", "ൊ", "ോ", "ൌ"]),
     "malayalam_virama": "്",
-    # Chillu letters - the standard way modern Malayalam writes a word-final pure
-    # consonant (അവൾ, പേര്). Without them most Malayalam words cannot be encoded.
     "malayalam_chillus": "ൺൻർൽൾൿ",
     "malayalam_signs": "".join(["ഃ", "൹", "ഽ", "൏", "ം"]),
-    # Odia (Oriya)
     "odia_consonants": "କଖଗଘଙଚଛଜଝଞଟଠଡଢଣତଥଦଧନପଫବଭମଯରଲଳଵଶଷସହୟୱଡ଼ଢ଼",
     "odia_vowels": "ଅଆଇଈଉଊଋଌଏଐଓଔୡୠ",
-    "odia_digits": "୦୧୨୩୪୫୬୭୮୯" + "୲୳୴୵୶୷",  # Odia digits and fractional digits
+    "odia_digits": "୦୧୨୩୪୫୬୭୮୯" + "୲୳୴୵୶୷",
     "odia_matras": "".join(["ା", "ି", "ୀ", "ୁ", "ୂ", "ୃ", "ୄ", "େ", "ୈ", "ୋ", "ୌ", "ୢ", "ୣ"]),
     "odia_virama": "୍",
     "odia_punctuation": "ଽ",
     "odia_signs": "".join(["ଂ", "ଃ", "ଁ", "଼", "୰"]),
-    # Khmer
     "khmer_consonants": "កខគឃងចឆជឈញដឋឌឍណតថទធនបផពភមយរលវឝឞសហឡអ",
     "khmer_vowels": "ឣឤឥឦឧឨឩឪឫឬឭឮឯឰឱឲឳ",
     "khmer_digits": "០១២៣៤៥៦៧៨៩",
@@ -175,32 +151,26 @@ _BASE_VOCABS = {
     "khmer_diacritics": "".join(["ំ", "ះ", "ៈ", "៉", "៊", "់", "៌", "៍", "៎", "៏", "័", "៑", "៓", "៝"]),
     "khmer_virama": "្",
     "khmer_punctuation": "។៕៖៘៙៚ៗៜ",
-    # Burmese
     "burmese_consonants": "ကခဂဃငစဆဇဈဉညဋဌဍဎဏတထဒဓနပဖဗဘမယရလဝသဟဠအၐၑၒၓၔၕၚၛၜၝၡၥၦၮၯၰၵၶၷၸၹၺၻၼၽၾၿႀႁႎ",
     "burmese_vowels": "ဣဤဥဦဧဩဪဿ",
-    "burmese_digits": "၀၁၂၃၄၅၆၇၈၉" + "႐႑႒႓႔႕႖႗႘႙",  # Burmese digits and Shan digits
-    "burmese_diacritics": "".join(["့", "း", "ံ", "ါ", "ာ", "ိ", "ီ", "ု", "ူ", "ေ", "ဲ", "ဳ", "ဴ", "ဵ", "ျြွှ"]),  # းံါာိီုူေဲံ့းှျြွှ
-    #  ္ (virama) and ် (final consonant) - the first is used to stack consonants, the second is used for final consonants
+    "burmese_digits": "၀၁၂၃၄၅၆၇၈၉" + "႐႑႒႓႔႕႖႗႘႙",
+    "burmese_diacritics": "".join(["့", "း", "ံ", "ါ", "ာ", "ိ", "ီ", "ု", "ူ", "ေ", "ဲ", "ဳ", "ဴ", "ဵ", "ျြွှ"]),
     "burmese_virama": "".join([
         "္",
         "်",
     ]),
-    "burmese_punctuation": "၊။၌၍၎၏" + "ၤ" + "ၗ",  # Includes ၗ and ၤ
-    # Ethiopic word/sentence separators - as common in Amharic as the comma and full stop are in English.
+    "burmese_punctuation": "၊။၌၍၎၏" + "ၤ" + "ၗ",
     "ethiopic_punctuation": "፠፡።፣፤፥፦፧፨",
-    # Javanese
     "javanese_consonants": "ꦏꦐꦑꦒꦓꦔꦕꦖꦗꦘꦙꦚꦛꦜꦝꦞꦟꦠꦡꦢꦣꦤꦥꦦꦧꦨꦩꦪꦫꦬꦭꦮꦯꦰꦱꦲ",
-    "javanese_vowels": "ꦄꦅꦆꦇꦈꦉꦊꦋꦌꦍꦎ" + "ꦴꦵꦶꦷꦸꦹꦺꦻꦼ",  # sec: Dependent vowels ꦴꦵꦶꦷꦸꦹꦺꦻꦼ
+    "javanese_vowels": "ꦄꦅꦆꦇꦈꦉꦊꦋꦌꦍꦎ" + "ꦴꦵꦶꦷꦸꦹꦺꦻꦼ",
     "javanese_digits": "꧐꧑꧒꧓꧔꧕꧖꧗꧘꧙",
-    "javanese_diacritics": "".join(["ꦀ", "ꦁ", "ꦂ", "ꦃ", "꦳", "ꦽ", "ꦾ", "ꦿ"]),  # ꦀꦁꦂꦃ꦳ꦽꦾꦿ
+    "javanese_diacritics": "".join(["ꦀ", "ꦁ", "ꦂ", "ꦃ", "꦳", "ꦽ", "ꦾ", "ꦿ"]),
     "javanese_virama": "꧀",
     "javanese_punctuation": "".join(["꧈", "꧉", "꧊", "꧋", "꧌", "꧍", "ꧏ"]),
-    # Sudanese
     "sudanese_consonants": "ᮊᮋᮌᮍᮎᮏᮐᮑᮒᮓᮔᮕᮖᮗᮘᮙᮚᮛᮜᮝᮞᮟᮠᮮᮯᮺᮻᮼᮽᮾᮿ",
     "sudanese_vowels": "ᮃᮄᮅᮆᮇᮈᮉ",
     "sudanese_digits": "᮰᮱᮲᮳᮴᮵᮶᮷᮸᮹",
-    "sudanese_diacritics": "".join(["ᮀ", "ᮁ", "ᮂ", "ᮡ", "ᮢ", "ᮣ", "ᮤ", "ᮥ", "ᮦ", "ᮧ", "ᮨ", "ᮩ", "᮪", "᮫", "ᮬ", "ᮭ"]),  # "ᮀᮁᮂᮡᮢᮣᮤᮥᮦᮧᮨᮩ᮪᮫ᮬᮭ"
-    # Hebrew
+    "sudanese_diacritics": "".join(["ᮀ", "ᮁ", "ᮂ", "ᮡ", "ᮢ", "ᮣ", "ᮤ", "ᮥ", "ᮦ", "ᮧ", "ᮨ", "ᮩ", "᮪", "᮫", "ᮬ", "ᮭ"]),
     "hebrew_cantillations": "".join([
         "֑",
         "֒",
@@ -246,7 +216,6 @@ VOCABS: dict[str, str] = {}
 for key, value in _BASE_VOCABS.items():
     VOCABS[key] = value
 
-# Latin & latin-dependent alphabets
 VOCABS["latin"] = _BASE_VOCABS["digits"] + _BASE_VOCABS["ascii_letters"] + _BASE_VOCABS["punctuation"]
 VOCABS["english"] = VOCABS["latin"] + "°" + _BASE_VOCABS["currency"]
 
@@ -348,7 +317,7 @@ VOCABS["vietnamese"] = (
     VOCABS["english"]
     + "áàảạãăắằẳẵặâấầẩẫậđéèẻẽẹêếềểễệóòỏõọôốồổộỗơớờởợỡúùủũụưứừửữựíìỉĩịýỳỷỹỵ"
     + "ÁÀẢẠÃĂẮẰẲẴẶÂẤẦẨẪẬĐÉÈẺẼẸÊẾỀỂỄỆÓÒỎÕỌÔỐỒỔỘỖƠỚỜỞỢỠÚÙỦŨỤƯỨỪỬỮỰÍÌỈĨỊÝỲỶỸỴ"
-    + "₫"  # currency
+    + "₫"
 )
 
 VOCABS["welsh"] = re.sub(r"[KkQqVvXxZz]", "", VOCABS["english"]) + "âêîôŵŷÂÊÎÔŴŶ"
@@ -357,9 +326,7 @@ VOCABS["yoruba"] = re.sub(r"[CcQqVvXxZz]", "", VOCABS["english"]) + "ẹọṣ�
 
 VOCABS["zulu"] = VOCABS["english"]
 
-# Non-latin alphabets.
 
-# Cyrillic
 VOCABS["russian"] = (
     _BASE_VOCABS["generic_cyrillic_letters"]
     + _BASE_VOCABS["russian_cyrillic_letters"]
@@ -412,7 +379,7 @@ VOCABS["mongolian"] = (
     + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["currency"]
     + "ӨөҮү"
-    + "᠐᠑᠒᠓᠔᠕᠖᠗᠘᠙"  # Mongolian digits
+    + "᠐᠑᠒᠓᠔᠕᠖᠗᠘᠙"
     + "₮"
 )
 
@@ -428,7 +395,7 @@ VOCABS["yakut"] = (
 )
 
 VOCABS["serbian_cyrillic"] = (
-    "абвгдежзиклмнопрстуфхцчшАБВГДЕЖЗИКЛМНОПРСТУФХЦЧШ"  # limited cyrillic
+    "абвгдежзиклмнопрстуфхцчшАБВГДЕЖЗИКЛМНОПРСТУФХЦЧШ"
     + "јЈЂђЉљЊњЋћЏџ"
     + _BASE_VOCABS["digits"]
     + _BASE_VOCABS["punctuation"]
@@ -453,14 +420,13 @@ VOCABS["ukrainian"] = (
     + "ґіїєҐІЇЄ₴"
 )
 
-# Greek
 VOCABS["greek"] = (
-    _BASE_VOCABS["digits"]  # Greek text uses the Western digits
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["ancient_greek"]
     + _BASE_VOCABS["currency"]
     + "άέήίϊΐόύϋΰώΆΈΉΊΪΌΎΫΏ"
-    + "·"  # ano teleia
+    + "·"
 )
 VOCABS["greek_extended"] = (
     VOCABS["greek"]
@@ -469,7 +435,6 @@ VOCABS["greek_extended"] = (
     + "ᾑᾒᾓᾔᾕᾖᾗᾘᾙᾚᾛᾜᾝᾞᾟᾠᾡᾢᾣᾤᾥᾦᾧᾨᾩᾪᾫᾬᾭᾮᾯᾲᾳᾴᾶᾷᾺᾼῂῃῄῆῇῈῊῌῒΐῖῗῚῢΰῤῥῦῧῪῬῲῳῴῶῷῸῺῼ"
 )
 
-# Hebrew
 VOCABS["hebrew"] = (
     _BASE_VOCABS["digits"]
     + _BASE_VOCABS["punctuation"]
@@ -481,7 +446,6 @@ VOCABS["hebrew"] = (
     + "₪"
 )
 
-# Arabic
 VOCABS["arabic"] = (
     _BASE_VOCABS["digits"]
     + _BASE_VOCABS["arabic_digits"]
@@ -500,26 +464,21 @@ VOCABS["pashto"] = VOCABS["persian"] + _BASE_VOCABS["pashto_letters"]
 
 VOCABS["kurdish"] = VOCABS["persian"] + "ڵڕۆێە"
 
-VOCABS["uyghur"] = VOCABS["persian"] + "ەېۆۇۈڭھۋ"  # ۋ (we) was missing
+VOCABS["uyghur"] = VOCABS["persian"] + "ەېۆۇۈڭھۋ"
 
 VOCABS["sindhi"] = VOCABS["persian"] + _BASE_VOCABS["sindhi_letters"] + "۽۾"
 
-# Indic scripts
-# Rules:
-# Any consonant can be "combined" with any matra
-# The virama is used to create consonant clusters - so C + Virama + C = CC
 
-# Devanagari based
 VOCABS["devanagari"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Devanagari text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["devanagari_consonants"]
     + _BASE_VOCABS["devanagari_vowels"]
     + _BASE_VOCABS["devanagari_digits"]
     + _BASE_VOCABS["devanagari_matras"]
     + _BASE_VOCABS["devanagari_virama"]
     + _BASE_VOCABS["devanagari_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Devanagari
-    + "₹"  # currency
+    + _BASE_VOCABS["punctuation"]
+    + "₹"
 )
 
 VOCABS["hindi"] = VOCABS["devanagari"]
@@ -530,37 +489,34 @@ VOCABS["marathi"] = VOCABS["devanagari"]
 
 VOCABS["nepali"] = VOCABS["devanagari"]
 
-# Gujarati
 VOCABS["gujarati"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Gujarati text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["gujarati_consonants"]
     + _BASE_VOCABS["gujarati_vowels"]
     + _BASE_VOCABS["gujarati_digits"]
     + _BASE_VOCABS["gujarati_matras"]
     + _BASE_VOCABS["gujarati_virama"]
     + _BASE_VOCABS["gujarati_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Gujarati
+    + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["gujarati_signs"]
-    + "૱₹"  # currency
+    + "૱₹"
 )
 
-# Bengali
 VOCABS["bengali"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Bengali text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["bengali_consonants"]
     + _BASE_VOCABS["bengali_vowels"]
     + _BASE_VOCABS["bengali_digits"]
     + _BASE_VOCABS["bengali_matras"]
     + _BASE_VOCABS["bengali_virama"]
     + _BASE_VOCABS["bengali_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Bengali
+    + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["bengali_signs"]
-    + "৳₹"  # currency
+    + "৳₹"
 )
 
-# Brahmic scripts
 VOCABS["tamil"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Tamil text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["tamil_grantha"]
     + _BASE_VOCABS["tamil_consonants"]
     + _BASE_VOCABS["tamil_vowels"]
@@ -568,105 +524,104 @@ VOCABS["tamil"] = (
     + _BASE_VOCABS["tamil_matras"]
     + _BASE_VOCABS["tamil_virama"]
     + _BASE_VOCABS["tamil_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Tamil
-    + _BASE_VOCABS["tamil_fractions"]  # This is a Tamil-specific addition
+    + _BASE_VOCABS["punctuation"]
+    + _BASE_VOCABS["tamil_fractions"]
     + _BASE_VOCABS["tamil_signs"]
-    + "₹"  # currency
+    + "₹"
 )
 
 VOCABS["telugu"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Telugu text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["telugu_consonants"]
     + _BASE_VOCABS["telugu_vowels"]
     + _BASE_VOCABS["telugu_digits"]
     + _BASE_VOCABS["telugu_matras"]
     + _BASE_VOCABS["telugu_virama"]
     + _BASE_VOCABS["telugu_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Telugu
+    + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["telugu_signs"]
-    + "₹"  # currency
+    + "₹"
 )
 
 VOCABS["kannada"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Kannada text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["kannada_consonants"]
     + _BASE_VOCABS["kannada_vowels"]
     + _BASE_VOCABS["kannada_digits"]
     + _BASE_VOCABS["kannada_matras"]
     + _BASE_VOCABS["kannada_virama"]
     + _BASE_VOCABS["kannada_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Kannada
+    + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["kannada_signs"]
-    + "₹"  # currency
+    + "₹"
 )
 
 VOCABS["sinhala"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Sinhala text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["sinhala_consonants"]
     + _BASE_VOCABS["sinhala_vowels"]
     + _BASE_VOCABS["sinhala_digits"]
     + _BASE_VOCABS["sinhala_matras"]
     + _BASE_VOCABS["sinhala_virama"]
     + _BASE_VOCABS["sinhala_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Sinhala
+    + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["sinhala_signs"]
-    + "₹"  # currency
+    + "₹"
 )
 
 VOCABS["malayalam"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Malayalam text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["malayalam_chillus"]
     + _BASE_VOCABS["malayalam_consonants"]
     + _BASE_VOCABS["malayalam_vowels"]
     + _BASE_VOCABS["malayalam_digits"]
     + _BASE_VOCABS["malayalam_matras"]
     + _BASE_VOCABS["malayalam_virama"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Malayalam
+    + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["malayalam_signs"]
-    + "₹"  # currency
+    + "₹"
 )
 
 VOCABS["punjabi"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Punjabi text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["punjabi_consonants"]
     + _BASE_VOCABS["punjabi_vowels"]
     + _BASE_VOCABS["punjabi_digits"]
     + _BASE_VOCABS["punjabi_matras"]
     + _BASE_VOCABS["punjabi_virama"]
     + _BASE_VOCABS["punjabi_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Punjabi
+    + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["punjabi_signs"]
-    + "₹"  # currency
+    + "₹"
 )
 
 
 VOCABS["odia"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Odia text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["odia_consonants"]
     + _BASE_VOCABS["odia_vowels"]
     + _BASE_VOCABS["odia_digits"]
     + _BASE_VOCABS["odia_matras"]
     + _BASE_VOCABS["odia_virama"]
     + _BASE_VOCABS["odia_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Odia
+    + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["odia_signs"]
-    + "₹"  # currency
+    + "₹"
 )
 
 VOCABS["khmer"] = (
-    _BASE_VOCABS["digits"]  # Western digits are the norm in modern Khmer text
+    _BASE_VOCABS["digits"]
     + _BASE_VOCABS["khmer_consonants"]
     + _BASE_VOCABS["khmer_vowels"]
     + _BASE_VOCABS["khmer_digits"]
     + _BASE_VOCABS["khmer_matras"]
     + _BASE_VOCABS["khmer_virama"]
-    + _BASE_VOCABS["khmer_diacritics"]  # This is a Khmer-specific addition
+    + _BASE_VOCABS["khmer_diacritics"]
     + _BASE_VOCABS["khmer_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Khmer
-    + "៛"  # Cambodian currency
+    + _BASE_VOCABS["punctuation"]
+    + "៛"
 )
 
-# Armenian
 VOCABS["armenian"] = (
     "ԱԲԳԴԵԶԷԸԹԺԻԼԽԾԿՀՁՂՃՄՅՆՇՈՉՊՋՌՍՎՏՐՑՒՓՔՕՖՙՠաբգդեզէըթժիլխծկհձղճմյնշոչպջռսվտրցւփքօֆևֈ"
     + _BASE_VOCABS["digits"]
@@ -675,7 +630,6 @@ VOCABS["armenian"] = (
     + "֏"
 )
 
-# Sudanese
 VOCABS["sudanese"] = (
     _BASE_VOCABS["digits"]
     + _BASE_VOCABS["sudanese_digits"]
@@ -685,16 +639,13 @@ VOCABS["sudanese"] = (
     + _BASE_VOCABS["punctuation"]
 )
 
-# Thai
-# Rules:
-# Diacritics are used to modify the consonants and vowels
 VOCABS["thai"] = (
     _BASE_VOCABS["digits"]
     + "๐๑๒๓๔๕๖๗๘๙"
     + _BASE_VOCABS["punctuation"]
     + "๏๚๛ๆฯ"
-    + "กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรฤลฦวศษสหฬอฮ"  # Thai consonants
-    + "ะาำเแโใไๅ"  # Thai vowels
+    + "กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรฤลฦวศษสหฬอฮ"
+    + "ะาำเแโใไๅ"
     + " ัิีึืฺุู็่้๊๋์ํ๎".replace(" ", "")
     + "฿"
 )
@@ -704,25 +655,12 @@ VOCABS["lao"] = (
     + "໐໑໒໓໔໕໖໗໘໙"
     + _BASE_VOCABS["punctuation"]
     + "ໆໞໟຯ"
-    + "ກຂຄຆງຈຉຊຌຍຎຏຐຑຒຓດຕຖທຘນບປຜຝພຟຠມຢຣລວຨຩສຫຬອຮ"  # Lao consonants
-    + "ະາຳຽເແໂໃໄ"  # Lao vowels
-    + "ໜໝ"  # Lao ligature
+    + "ກຂຄຆງຈຉຊຌຍຎຏຐຑຒຓດຕຖທຘນບປຜຝພຟຠມຢຣລວຨຩສຫຬອຮ"
+    + "ະາຳຽເແໂໃໄ"
+    + "ໜໝ"
     + "".join(["ັ", "ິ", "ີ", "ຶ", "ື", "ຸ", "ູ", "຺", "ົ", "ຼ", "່", "້", "໊", "໋", "໌", "ໍ"])
 )
 
-# Burmese & Javanese
-
-# Rules:
-# - A syllable usually starts with a base consonant.
-# - Diacritics (sandhangan), which represent vowels and consonant modifications, are attached to the base consonant:
-#   - Vowel signs (ꦴꦵꦶꦷꦸꦹꦺꦻꦼ) follow the consonant and determine the syllable's vowel sound.
-#   - Medial signs like ꦿ (ra), ꦾ (ya), and ꦽ (vocalic r) modify the consonant cluster.
-# - The virama (꧀, called *pangkon*) suppresses the inherent vowel,
-# creating consonant clusters.
-# - Special signs like ꦀ (cecak), ꦁ (layar), ꦂ (cakra), and ꦃ (wignyan)
-# can appear before or after syllables to represent nasal or glottal finals.
-# - Independent vowels (ꦄꦅꦆꦇꦈꦉꦊꦋꦌꦍꦎ) can occur without a base consonant, especially at word/sentence starts.
-# - Use Unicode NFC normalization to ensure composed syllables render correctly.
 
 VOCABS["burmese"] = (
     _BASE_VOCABS["digits"]
@@ -732,7 +670,7 @@ VOCABS["burmese"] = (
     + _BASE_VOCABS["burmese_diacritics"]
     + _BASE_VOCABS["burmese_virama"]
     + _BASE_VOCABS["burmese_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Burmese
+    + _BASE_VOCABS["punctuation"]
 )
 
 VOCABS["javanese"] = (
@@ -743,43 +681,39 @@ VOCABS["javanese"] = (
     + _BASE_VOCABS["javanese_diacritics"]
     + _BASE_VOCABS["javanese_virama"]
     + _BASE_VOCABS["javanese_punctuation"]
-    + _BASE_VOCABS["punctuation"]  # western punctuation used in Javanese
+    + _BASE_VOCABS["punctuation"]
 )
 
-# Georgian (Mkhedruli - modern)
 VOCABS["georgian"] = (
     _BASE_VOCABS["digits"]
     + "ႠႡႢႣႤႥႦႧႨႩႪႫႬႭႮႯႰႱႲႳႴႵႶႷႸႹႺႻႼႽႾႿჀჁჂჃჄჅჇჍაბგდევზთიკლმნოპჟრსტუფქღყშჩცძწჭხჯჰჱჲჳჴჵჶჷჸჹჺჼჽჾჿ"
     + "ᲐᲑᲒᲓᲔᲕᲖᲗᲘᲙᲚᲛᲜᲝᲞᲟᲠᲡᲢᲣᲤᲥᲦᲧᲨᲩᲪᲫᲬᲭᲮᲯᲰᲱᲲᲳᲴᲵᲶᲷᲸᲹᲺᲽᲾᲿ"
     + _BASE_VOCABS["punctuation"]
     + "჻"
-    + "₾"  # currency
+    + "₾"
 )
 
-# Ethiopic
 VOCABS["ethiopic"] = (
     "ሀሁሂሃሄህሆሇለሉሊላሌልሎሏሐሑሒሓሔሕሖሗመሙሚማሜምሞሟሠሡሢሣሤሥሦሧረሩሪራሬርሮሯሰሱሲሳሴስሶሷሸሹሺሻሼሽሾሿቀቁቂቃቄቅቆቇቈቊቋ"
     + "ቌቍቐቑቒቓቔቕቖቘቚቛቜቝበቡቢባቤብቦቧቨቩቪቫቬቭቮቯተቱቲታቴትቶቷቸቹቺቻቼችቾቿኀኁኂኃኄኅኆኇኈኊኋኌኍነኑኒናኔንኖኗኘኙኚኛኜኝኞኟአኡኢኣኤእኦኧ"
     + "ከኩኪካኬክኮኯኰኲኳኴኵኸኹኺኻኼኽኾዀዂዃዄዅወዉዊዋዌውዎዏዐዑዒዓዔዕዖዘዙዚዛዜዝዞዟዠዡዢዣዤዥዦዧየዩዪያዬይዮዯደዱዲዳዴድዶዷዸዹዺ"
     + "ዻዼዽዾዿጀጁጂጃጄጅጆጇገጉጊጋጌግጎጏጐጒጓጔጕጘጙጚጛጜጝጞጟጠጡጢጣጤጥጦጧጨጩጪጫጬጭጮጯጰጱጲጳጴጵጶጷጸጹጺጻጼጽጾጿፀፁፂፃፄፅፆ"
     + "ፇፈፉፊፋፌፍፎፏፐፑፒፓፔፕፖፗፘፙፚᎀᎁᎂᎃᎄᎅᎆᎇᎈᎉᎊᎋᎌᎍᎎᎏ"
-    + "፩፪፫፬፭፮፯፰፱፲፳፴፵፶፷፸፹፺፻፼"  # Ethiopic numerals
-    + _BASE_VOCABS["digits"]  # Amharic text is written with the Western digits
+    + "፩፪፫፬፭፮፯፰፱፲፳፴፵፶፷፸፹፺፻፼"
+    + _BASE_VOCABS["digits"]
     + _BASE_VOCABS["ethiopic_punctuation"]
     + _BASE_VOCABS["punctuation"]
     + _BASE_VOCABS["currency"]
 )
 
-# East Asian
 VOCABS["japanese"] = (
     _BASE_VOCABS["digits"]
     + "ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづ"
     + "てでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめ"
-    + "もゃやゅゆょよらりるれろゎわゐゑをんゔゕゖゝゞゟ"  # Hiragana
+    + "もゃやゅゆょよらりるれろゎわゐゑをんゔゕゖゝゞゟ"
     + "ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダ"
     + "チヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメ"
-    + "モャヤュユョヨラリルレロヮワヰヱヲンヴヵヶヷヸヹヺーヽヾヿ"  # Katakana
-    # Kanji jōyō (incl. numerals)
+    + "モャヤュユョヨラリルレロヮワヰヱヲンヴヵヶヷヸヹヺーヽヾヿ"
     + "亜哀挨愛曖悪握圧扱宛嵐安案暗以衣位囲医依委威為畏胃尉異移萎偉椅彙意違維慰遺緯域育一壱逸茨芋引印因咽姻員院淫陰飲隠韻右宇羽雨唄鬱畝浦運雲"  # noqa: E501
     + "永泳英映栄営詠影鋭衛易疫益液駅悦越謁閲円延沿炎怨宴媛援園煙猿遠鉛塩演縁艶汚王凹央応往押旺欧殴桜翁奥横岡屋億憶臆虞乙俺卸音恩温穏下化火加"  # noqa: E501
     + "可仮何花佳価果河苛科架夏家荷華菓貨渦過嫁暇禍靴寡歌箇稼課蚊牙瓦我画芽賀雅餓介回灰会快戒改怪拐悔海界皆械絵開階塊楷解潰壊懐諧貝外劾害崖涯"  # noqa: E501
@@ -974,7 +908,7 @@ VOCABS["korean"] = (
     + "흘흙흚흛흜흝흞흟흠흡흢흣흤흥흦흧흨흩흪흫희흭흮흯흰흱흲흳흴흵흶흷흸흹흺흻흼흽흾흿힀힁힂힃힄힅힆힇히힉힊힋힌힍힎힏힐힑힒힓힔힕힖힗힘힙힚힛힜힝힞힟힠"  # noqa: E501
     + "힡힢힣"
     + _BASE_VOCABS["punctuation"]
-    + "。・〜°—、「」『』【】゛》《〉〈"  # punctuation
+    + "。・〜°—、「」『』【】゛》《〉〈"
     + _BASE_VOCABS["currency"]
     + "₩"
 )
@@ -1093,10 +1027,8 @@ VOCABS["simplified_chinese"] = (
     + "￥"
 )
 
-# Multi-lingual
 VOCABS["multilingual"] = "".join(
     dict.fromkeys(
-        # latin_based
         VOCABS["english"]
         + VOCABS["albanian"]
         + VOCABS["afrikaans"]
@@ -1149,8 +1081,7 @@ VOCABS["multilingual"] = "".join(
         + VOCABS["welsh"]
         + VOCABS["yoruba"]
         + VOCABS["zulu"]
-        + "§"  # paragraph sign
-        # cyrillic_based
+        + "§"
         + VOCABS["russian"]
         + VOCABS["belarusian"]
         + VOCABS["ukrainian"]
@@ -1164,16 +1095,11 @@ VOCABS["multilingual"] = "".join(
         + VOCABS["yakut"]
         + VOCABS["serbian_cyrillic"]
         + VOCABS["uzbek_cyrillic"]
-        # greek
         + VOCABS["greek"]
     )
 )
 
 
-# LaTeX tokens of formula recognition: the printable ASCII characters, the control symbols, the environments and
-# commands supported by KaTeX (https://katex.org/docs/supported), which renders the predictions, and the other
-# TeX / LaTeX commands and characters found in the labels of public formula datasets (UniMER-1M, HME100K, UniMER-Test)
-# NOTE: a backslash followed by a whitespace is tokenized as \space (cf. `runeocr.engine.datasets.tokenize_latex`)
 _LATEX_CONTROL_SYMBOLS = (
     "\\\\ \\{ \\} \\| \\, \\: \\; \\! \\# \\$ \\% \\& \\_ \\' \\` \\^ \\~ \\= \\. \\\" \\> \\< \\/"
 ).split()
@@ -1183,30 +1109,23 @@ _LATEX_ENVIRONMENTS = (
     "align align* alignat alignat* gather gather* CD"
 ).split()
 _LATEX_COMMANDS = (
-    # Greek and Hebrew letters
     "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa varkappa lambda mu nu xi omicron pi "
     "varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega digamma "
     "Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho Sigma Tau Upsilon Phi "
     "Chi Psi Omega varGamma varDelta varTheta varLambda varXi varPi varSigma varUpsilon varPhi varPsi varOmega "
     "aleph beth gimel daleth "
-    # Letter-like symbols
     "ell hbar hslash imath jmath wp Re Im partial nabla infty eth Bbbk complement Finv Game mho "
-    # Fractions, binomials and roots
     "frac dfrac tfrac cfrac genfrac over atop above choose binom dbinom tbinom brace brack sqrt "
-    # Big operators
     "sum prod coprod int iint iiint oint oiint oiiint intop smallint bigcup bigcap bigvee bigwedge bigoplus "
     "bigotimes bigodot biguplus bigsqcup "
-    # Named operators
     "lim liminf limsup varliminf varlimsup injlim projlim varinjlim varprojlim max min sup inf det gcd deg dim exp "
     "hom ker lg ln log Pr arg argmax argmin sin cos tan cot sec csc arcsin arccos arctan arctg arcctg sinh cosh tanh "
     "coth sh ch th tg ctg cotg cosec cth mod bmod pmod pod "
-    # Binary operators
     "pm mp times div cdot ast star circ bullet oplus ominus otimes oslash odot cap cup uplus sqcap sqcup vee wedge "
     "lor land setminus smallsetminus wr amalg dagger ddagger dotplus divideontimes ltimes rtimes leftthreetimes "
     "rightthreetimes curlywedge curlyvee barwedge doublebarwedge boxplus boxminus boxtimes boxdot circledast "
     "circledcirc circleddash centerdot intercal gtrdot lessdot Cap Cup doublecap doublecup bigcirc diamond "
     "triangleleft triangleright bigtriangleup bigtriangledown lhd rhd unlhd unrhd veebar And "
-    # Relations
     "leq le geq ge neq ne equiv approx approxeq sim simeq cong propto varpropto prec succ preceq succeq ll gg lll "
     "ggg subset supset subseteq supseteq subsetneq supsetneq subseteqq supseteqq subsetneqq supsetneqq varsubsetneq "
     "varsupsetneq nsubseteq nsupseteq Subset Supset sqsubset sqsupset sqsubseteq sqsupseteq in ni notin owns mid "
@@ -1219,7 +1138,6 @@ _LATEX_COMMANDS = (
     "succcurlyeq curlyeqprec curlyeqsucc trianglelefteq trianglerighteq ntriangleleft ntriangleright "
     "ntrianglelefteq ntrianglerighteq vartriangle vartriangleleft vartriangleright triangleq between pitchfork "
     "backsim backsimeq eqsim thicksim thickapprox nsim ncong eqcirc circeq bumpeq Bumpeq multimap therefore because "
-    # Arrows
     "leftarrow rightarrow to gets uparrow downarrow updownarrow leftrightarrow Leftarrow Rightarrow Uparrow "
     "Downarrow Updownarrow Leftrightarrow longleftarrow longrightarrow longleftrightarrow Longleftarrow "
     "Longrightarrow Longleftrightarrow iff implies impliedby mapsto longmapsto hookleftarrow hookrightarrow "
@@ -1232,28 +1150,22 @@ _LATEX_COMMANDS = (
     "xrightarrow xleftarrow xleftrightarrow xRightarrow xLeftarrow xLeftrightarrow xmapsto xhookleftarrow "
     "xhookrightarrow xtwoheadrightarrow xtwoheadleftarrow xrightharpoonup xrightharpoondown xleftharpoonup "
     "xleftharpoondown xrightleftharpoons xleftrightharpoons xlongequal xtofrom "
-    # Delimiters and their sizing
     "left right middle big Big bigg Bigg bigl bigr Bigl Bigr biggl biggr Biggl Biggr bigm Bigm biggm Biggm langle "
     "rangle lceil rceil lfloor rfloor lvert rvert lVert rVert vert Vert lbrace rbrace lbrack rbrack lgroup rgroup "
     "lmoustache rmoustache ulcorner urcorner llcorner lrcorner backslash "
-    # Accents and annotations
     "hat widehat check widecheck tilde widetilde utilde bar overline underline underbar vec overrightarrow "
     "overleftarrow overleftrightarrow underrightarrow underleftarrow underleftrightarrow overlinesegment "
     "underlinesegment Overrightarrow dot ddot dddot ddddot acute grave breve mathring overbrace underbrace "
     "overgroup undergroup overset underset stackrel boxed cancel bcancel xcancel sout not neg lnot "
-    # Fonts and classes
     "mathrm mathbf mathit mathsf mathtt mathcal mathscr mathfrak mathbb mathnormal boldsymbol bm bold pmb Bbb text "
     "textrm textbf textit textsf texttt textnormal textup textmd emph rm bf it sf tt cal frak operatorname "
     "operatorname* operatornamewithlimits mathop mathbin mathrel mathopen mathclose mathpunct mathinner mathord "
-    # Styles and sizes
     "tiny scriptsize footnotesize small normalsize large Large LARGE huge Huge displaystyle textstyle scriptstyle "
     "scriptscriptstyle limits nolimits displaylimits "
-    # Spacing and layout
     "quad qquad enspace thinspace medspace thickspace negthinspace negmedspace negthickspace hspace hskip mskip kern "
     "mkern mathstrut phantom hphantom vphantom space nobreakspace llap rlap clap mathllap mathrlap mathclap smash "
     "raisebox mbox hbox fbox rule substack sideset cr newline hline hdashline tag notag nonumber color textcolor "
     "colorbox fcolorbox "
-    # Other symbols
     "dots ldots cdots vdots ddots dotsc dotsb dotsm dotsi dotso cdotp ldotp hdots prime backprime forall exists "
     "nexists emptyset varnothing angle measuredangle sphericalangle top bot triangle triangledown square "
     "blacksquare lozenge blacklozenge blacktriangle blacktriangledown blacktriangleleft blacktriangleright bigstar "
@@ -1261,9 +1173,6 @@ _LATEX_COMMANDS = (
     "circledS surd degree yen pounds dag ddag S P copyright textdegree colon vcentcolon"
 ).split()
 
-# Found in the formula datasets, beyond KaTeX: control symbols (a lone backslash ends some labels), TeX / LaTeX commands
-# (text-mode accents, grouping, spacing and font switches, `\up*` upright Greek letters...) and Unicode characters
-# (Greek, Cyrillic and accented letters, math symbols, CJK punctuation and the Chinese characters of HME100K)
 _DATASET_CONTROL_SYMBOLS = ["\\", "\\(", "\\)", "\\*", "\\-"]
 _DATASET_COMMANDS = (
     "AA AE Bar Breve Check DOTSB Ddot Dot H Hat L Lt MakeUppercase O SS Tilde Vec a aa ae aftergroup aligned "
@@ -1287,15 +1196,11 @@ _DATASET_COMMANDS = (
     "vrule"
 ).split()
 _DATASET_CHARACTERS = (
-    # Latin-1, accented Latin and Greek / Cyrillic letters
     "¡£¥¨®¯°±²´µ·¸ÅÆ×àáäåéðöćčΓΔΩαβδεηθικλμνοπστυφχψωόДНагдежинч"
-    # Punctuation, math symbols and letter-like symbols (U+2061 is the invisible function application)
     "ḊḌ‐–—’“†…⁄\u2061ℓ↦∈∑−∘√∞∫≅≤⊗⊘⋅◁⟨⟩𝓝𝕍𝕎"
-    # CJK punctuation and characters (HME100K, UniMER-Test), U+FFFD is the replacement character of broken labels
     "、。万丙个为乙人代以倍元入公分即原可周和因大天妈将小岁年式得或所把数方时明是最本次求法满然甲的种积第答组能自行袋解该负足面页项，\ufffd"
 )
 
-# NOTE: the tokens found in the datasets come last, so that the indices of the other tokens do not depend on them
 LATEX_TOKENS: list[str] = list(
     dict.fromkeys([
         *(char for char in string.printable if not char.isspace() and char != "\\"),

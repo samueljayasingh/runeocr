@@ -1,7 +1,3 @@
-
-
-
-
 from copy import deepcopy
 
 import cv2
@@ -26,25 +22,13 @@ __all__ = [
 
 
 def invert_colors(img: torch.Tensor, min_val: float = 0.6) -> torch.Tensor:
-    """Invert the colors of an image
-
-    Args:
-        img : torch.Tensor, the image to invert
-        min_val : minimum value of the random shift
-
-    Returns:
-        the inverted image
-    """
     out = F.rgb_to_grayscale(img, num_output_channels=3)
-    # Random RGB shift
     shift_shape = [img.shape[0], 3, 1, 1] if img.ndim == 4 else [3, 1, 1]
     rgb_shift = min_val + (1 - min_val) * torch.rand(shift_shape)
-    # Inverse the color
     if out.dtype == torch.uint8:
         out = (out.to(dtype=rgb_shift.dtype) * rgb_shift).to(dtype=torch.uint8)
     else:
         out = out * rgb_shift.to(dtype=out.dtype)
-    # Inverse the color
     out = 255 - out if out.dtype == torch.uint8 else 1 - out
     return out
 
@@ -55,22 +39,9 @@ def rotate_sample(
     angle: float,
     expand: bool = False,
 ) -> tuple[torch.Tensor, np.ndarray]:
-    """Rotate image around the center, interpolation=NEAREST, pad with 0 (black)
-
-    Args:
-        img: image to rotate
-        geoms: array of geometries of shape (N, 4) or (N, 4, 2)
-        angle: angle in degrees. +: counter-clockwise, -: clockwise
-        expand: whether the image should be padded before the rotation
-
-    Returns:
-        A tuple of rotated img (tensor), rotated geometries of shape (N, 4, 2)
-    """
-    rotated_img = F.rotate(img, angle=angle, fill=0, expand=expand)  # Interpolation NEAREST by default
-    rotated_img = rotated_img[:3]  # when expand=True, it expands to RGBA channels
-    # Get absolute coords
+    rotated_img = F.rotate(img, angle=angle, fill=0, expand=expand)
+    rotated_img = rotated_img[:3]
     _geoms = deepcopy(geoms)
-    # Relative coordinates are scaled to the image size (an empty array has no coordinates to scale)
     is_relative = _geoms.size == 0 or np.max(_geoms) <= 1
     if _geoms.shape[1:] == (4,):
         if is_relative:
@@ -83,7 +54,6 @@ def rotate_sample(
     else:
         raise AssertionError("invalid format for arg `geoms`")
 
-    # Rotate the boxes: xmin, ymin, xmax, ymax or polygons --> (4, 2) polygon
     rotated_geoms: np.ndarray = rotate_abs_geoms(
         _geoms,
         angle,
@@ -91,7 +61,6 @@ def rotate_sample(
         expand,
     ).astype(np.float32)
 
-    # Always return relative boxes to avoid label confusions when resizing is performed aferwards
     rotated_geoms[..., 0] = rotated_geoms[..., 0] / rotated_img.shape[2]
     rotated_geoms[..., 1] = rotated_geoms[..., 1] / rotated_img.shape[1]
 
@@ -101,48 +70,26 @@ def rotate_sample(
 def crop_detection(
     img: torch.Tensor, boxes: np.ndarray, crop_box: tuple[float, float, float, float]
 ) -> tuple[torch.Tensor, np.ndarray]:
-    """Crop and image and associated bboxes
-
-    Args:
-        img: image to crop
-        boxes: array of boxes to clip, absolute (int) or relative (float)
-        crop_box: box (xmin, ymin, xmax, ymax) to crop the image. Relative coords.
-
-    Returns:
-        A tuple of cropped image, cropped boxes, where the image is not resized.
-    """
     if any(val < 0 or val > 1 for val in crop_box):
         raise AssertionError("coordinates of arg `crop_box` should be relative")
     h, w = img.shape[-2:]
     xmin, ymin = int(round(crop_box[0] * w)), int(round(crop_box[1] * h))
     xmax, ymax = int(round(crop_box[2] * w)), int(round(crop_box[3] * h))
     cropped_img = F.crop(img, ymin, xmin, ymax - ymin, xmax - xmin)
-    # Crop the box
     boxes = crop_boxes(boxes, crop_box if boxes.size == 0 or boxes.max() <= 1 else (xmin, ymin, xmax, ymax))
 
     return cropped_img, boxes
 
 
 def random_shadow(img: torch.Tensor, opacity_range: tuple[float, float], **kwargs) -> torch.Tensor:
-    """Apply a random shadow effect to an image using NumPy for blurring.
-
-    Args:
-        img: Image to modify (C, H, W) as a PyTorch tensor.
-        opacity_range: The minimum and maximum desired opacity of the shadow.
-        **kwargs: Additional arguments to pass to `create_shadow_mask`.
-
-    Returns:
-        Shadowed image as a PyTorch tensor (same shape as input).
-    """
     shadow_mask = create_shadow_mask(img.shape[1:], **kwargs)  # type: ignore[arg-type]
     opacity = np.random.uniform(*opacity_range)
 
-    # Apply Gaussian blur to the shadow mask
     sigma = np.random.uniform(0.5, 5.0)
     blurred_mask = gaussian_filter(shadow_mask, sigma=sigma)
 
     shadow_tensor = 1 - torch.from_numpy(blurred_mask).float()
-    shadow_tensor = shadow_tensor.to(img.device).unsqueeze(0)  # Add channel dimension
+    shadow_tensor = shadow_tensor.to(img.device).unsqueeze(0)
 
     return opacity * shadow_tensor * img + (1 - opacity) * img
 
@@ -150,17 +97,6 @@ def random_shadow(img: torch.Tensor, opacity_range: tuple[float, float], **kwarg
 def random_glare(
     img: torch.Tensor, opacity_range: tuple[float, float], num_spots: tuple[int, int] = (1, 3)
 ) -> torch.Tensor:
-    """Add soft bright spots, like the specular reflections of a light source on a photographed screen or a glossy
-    sheet.
-
-    Args:
-        img: image to modify (C, H, W), float in [0, 1]
-        opacity_range: minimum and maximum strength of the reflections
-        num_spots: minimum and maximum number of reflections
-
-    Returns:
-        the image with the reflections blended towards white (same shape as input)
-    """
     _, h, w = img.shape
     ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
     mask = np.zeros((h, w), dtype=np.float32)
@@ -180,17 +116,6 @@ def random_glare(
 def random_lighting(
     img: torch.Tensor, strength_range: tuple[float, float], grid: tuple[int, int] = (2, 4)
 ) -> torch.Tensor:
-    """Multiply the image by a smooth, low-frequency brightness field: uneven lighting, the shading of a crumpled
-    or curved sheet, vignetting.
-
-    Args:
-        img: image to modify (C, H, W), float in [0, 1]
-        strength_range: minimum and maximum amplitude of the field (0.3 = brightness between 0.7 and 1.3)
-        grid: minimum and maximum size of the random grid that is upsampled into the field
-
-    Returns:
-        the modulated image (same shape as input)
-    """
     _, h, w = img.shape
     n = np.random.randint(grid[0], grid[1] + 1)
     strength = np.random.uniform(*strength_range)
@@ -206,21 +131,6 @@ def perspective_sample(
     distortion: float,
     mask: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, np.ndarray, torch.Tensor | None]:
-    """Warp an image (and its boxes / polygons) with a random perspective, as if it were photographed at an angle.
-
-    The four corners of the image are moved inwards by up to `distortion` times the image size, and the image is
-    warped so that the original corners land on the moved ones (the content shrinks, the borders are filled with
-    zeros like a background around a photographed page).
-
-    Args:
-        img: image to warp (C, H, W)
-        geoms: relative boxes (N, 4) or polygons (N, 4, 2) in [0, 1]
-        distortion: maximum relative displacement of every corner
-        mask: optional (H, W) boolean validity mask warped alongside
-
-    Returns:
-        the warped image, the warped geometries (same format, clipped to [0, 1]) and the warped mask
-    """
     _, h, w = img.shape
     start = np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], dtype=np.float32)
     dx, dy = distortion * w, distortion * h

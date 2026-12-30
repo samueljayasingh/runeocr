@@ -1,8 +1,3 @@
-
-
-
-
-
 import numpy as np
 
 from ....datasets import encode_sequences
@@ -18,15 +13,6 @@ class _PARSeq:
         self,
         gts: list[str],
     ) -> tuple[np.ndarray, list[int]]:
-        """Encode a list of gts sequences into a np array and gives the corresponding*
-        sequence lengths.
-
-        Args:
-            gts: list of ground-truth labels
-
-        Returns:
-            A tuple of 2 tensors: Encoded labels and sequence lengths (for each entry of the batch)
-        """
         encoded = encode_sequences(
             sequences=gts,
             vocab=self.vocab,
@@ -40,13 +26,6 @@ class _PARSeq:
 
 
 class _PARSeqPostProcessor(RecognitionPostProcessor):
-    """Abstract class to postprocess the raw output of the model
-
-    Args:
-        vocab: string containing the ordered sequence of supported characters
-        confidence_aggregation: aggregation method of the character probabilities into the word confidence
-    """
-
     def __init__(
         self,
         vocab: str,

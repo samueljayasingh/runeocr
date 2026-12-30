@@ -1,7 +1,3 @@
-
-
-
-
 from copy import deepcopy
 from typing import Any
 
@@ -36,13 +32,6 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class ClassifierHead(nn.Module):
-    """Classifier head for Vision Transformer
-
-    Args:
-        in_channels: number of input channels
-        num_classes: number of output classes
-    """
-
     def __init__(
         self,
         in_channels: int,
@@ -53,27 +42,10 @@ class ClassifierHead(nn.Module):
         self.head = nn.Linear(in_channels, num_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # (batch_size, num_classes) cls token
         return self.head(x[:, 0])
 
 
 class VisionTransformer(nn.Sequential):
-    """VisionTransformer architecture as described in
-    `"An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
-    <https://arxiv.org/pdf/2010.11929.pdf>`_.
-
-    Args:
-        d_model: dimension of the transformer layers
-        num_layers: number of transformer layers
-        num_heads: number of attention heads
-        ffd_ratio: multiplier for the hidden dimension of the feedforward layer
-        patch_size: size of the patches
-        input_shape: size of the input image
-        dropout: dropout rate
-        num_classes: number of output classes
-        include_top: whether the classifier head should be instantiated
-    """
-
     def __init__(
         self,
         d_model: int,
@@ -98,12 +70,6 @@ class VisionTransformer(nn.Sequential):
         self.cfg = cfg
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
 
@@ -123,12 +89,8 @@ def _vit(
     _cfg["classes"] = kwargs["classes"]
     kwargs.pop("classes")
 
-    # Build the model
     model = VisionTransformer(cfg=_cfg, **kwargs)
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if kwargs["num_classes"] != len(default_cfgs[arch]["classes"]) else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -136,25 +98,6 @@ def _vit(
 
 
 def vit_s(pretrained: bool = False, **kwargs: Any) -> VisionTransformer:
-    """VisionTransformer-S architecture
-    `"An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
-    <https://arxiv.org/pdf/2010.11929.pdf>`_. Patches: (H, W) -> (H/8, W/8)
-
-    NOTE: unofficial config used in ViTSTR and ParSeq
-
-    >>> import torch
-    >>> from runeocr.engine.models import vit_s
-    >>> model = vit_s(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 32, 32), dtype=tf.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the VisionTransformer architecture
-
-    Returns:
-        A feature extractor model
-    """
     return _vit(
         "vit_s",
         pretrained,
@@ -168,23 +111,6 @@ def vit_s(pretrained: bool = False, **kwargs: Any) -> VisionTransformer:
 
 
 def vit_b(pretrained: bool = False, **kwargs: Any) -> VisionTransformer:
-    """VisionTransformer-B architecture as described in
-    `"An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
-    <https://arxiv.org/pdf/2010.11929.pdf>`_. Patches: (H, W) -> (H/8, W/8)
-
-    >>> import torch
-    >>> from runeocr.engine.models import vit_b
-    >>> model = vit_b(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 32, 32), dtype=tf.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the VisionTransformer architecture
-
-    Returns:
-        A feature extractor model
-    """
     return _vit(
         "vit_b",
         pretrained,

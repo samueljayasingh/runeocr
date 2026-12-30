@@ -1,8 +1,3 @@
-
-
-
-
-
 from collections.abc import Iterable, Sequence
 
 import numpy as np
@@ -17,18 +12,6 @@ __all__ = ["OrientationPredictor"]
 
 
 class OrientationPredictor(nn.Module):
-    """Implements an object able to detect the reading direction of a text box or a page.
-    4 possible orientations: 0, 90, 180, 270 (-90) degrees counter clockwise.
-
-    Args:
-        pre_processor: transform inputs for easier batched model inference
-        model: core classification architecture (backbone + classification head)
-        chunk_size: the maximum number of images decoded and processed at once (32 by default). Longer
-            inputs, lazy page sources (cf. `DocumentFile.from_images(..., lazy=True)`) and iterators are processed
-            chunk by chunk, with a memory footprint that does not grow with the number of images. It is rounded
-            up to a multiple of the batch size, so that the predictions are the same as in a single pass.
-    """
-
     def __init__(
         self,
         pre_processor: PreProcessor | None,
@@ -47,15 +30,6 @@ class OrientationPredictor(nn.Module):
         self,
         inputs: Sequence[np.ndarray] | Iterable[np.ndarray],
     ) -> list[list[int] | list[float]]:
-        """Classify the orientation of pages or crops
-
-        Args:
-            inputs: a list of images (numpy arrays of shape H x W x C), a lazy page source
-                (cf. `DocumentFile.from_pdf(..., lazy=True)`) or any iterable of images
-
-        Returns:
-            the lists of class indices, orientation angles and confidences, aligned with the inputs
-        """
         batch_size = self.pre_processor.batch_size if self.pre_processor is not None else 1
         return predict_by_chunks(self._predict, inputs, self.chunk_size, batch_size, merge=merge_columns)
 
@@ -67,12 +41,10 @@ class OrientationPredictor(nn.Module):
         if len(inputs) == 0:
             return [[], [], []]
 
-        # Dimension check
         if any(input.ndim != 3 for input in inputs):
             raise ValueError("incorrect input shape: all inputs are expected to be multi-channel 2D images.")
 
         if self.model is None or self.pre_processor is None:
-            # predictor is disabled
             return [[0] * len(inputs), [0] * len(inputs), [1.0] * len(inputs)]
 
         processed_batches = self.pre_processor(inputs)
@@ -81,12 +53,10 @@ class OrientationPredictor(nn.Module):
             self.model, processed_batches, _params.device, _params.dtype
         )
         predicted_batches = [self.model(batch) for batch in processed_batches]
-        # confidence
         probs = [
             torch.max(torch.softmax(batch.float(), dim=1), dim=1).values.cpu().detach().numpy()
             for batch in predicted_batches
         ]
-        # Postprocess predictions
         predicted_batches = [out_batch.argmax(dim=1).cpu().detach().numpy() for out_batch in predicted_batches]
 
         class_idxs = [int(pred) for batch in predicted_batches for pred in batch]

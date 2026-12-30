@@ -1,7 +1,3 @@
-
-
-
-
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,8 +18,6 @@ Bbox = tuple[float, float, float, float]
 
 @dataclass
 class Sample:
-    """Canonical data container for all transforms."""
-
     image: Any
     mask: Any | None = None
     target: np.ndarray | dict[str, np.ndarray] | None = None

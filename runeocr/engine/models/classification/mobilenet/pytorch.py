@@ -1,7 +1,3 @@
-
-
-
-
 # Greatly inspired by https://github.com/pytorch/vision/blob/master/torchvision/models/mobilenetv3.py
 
 import types
@@ -91,7 +87,6 @@ def _mobilenet_v3(
     else:
         model = mobilenetv3.mobilenet_v3_large(**kwargs, weights=None)
 
-    # Rectangular strides
     if isinstance(rect_strides, list):
         for layer_name in rect_strides:
             m = model
@@ -99,23 +94,12 @@ def _mobilenet_v3(
                 m = getattr(m, child)
             m.stride = (2, 1)
 
-    # monkeypatch the model to allow for loading pretrained parameters
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:  # noqa: D417
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
-    # Bind method to the instance
     model.from_pretrained = types.MethodType(from_pretrained, model)
 
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if kwargs["num_classes"] != len(default_cfgs[arch]["classes"]) else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -125,46 +109,12 @@ def _mobilenet_v3(
 
 
 def mobilenet_v3_small(pretrained: bool = False, **kwargs: Any) -> mobilenetv3.MobileNetV3:
-    """MobileNetV3-Small architecture as described in
-    `"Searching for MobileNetV3",
-    <https://arxiv.org/pdf/1905.02244.pdf>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import mobilenet_v3_small
-    >>> model = mobilenetv3_small(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the MobileNetV3 architecture
-
-    Returns:
-        a torch.nn.Module
-    """
     return _mobilenet_v3(
         "mobilenet_v3_small", pretrained, ignore_keys=["classifier.3.weight", "classifier.3.bias"], **kwargs
     )
 
 
 def mobilenet_v3_small_r(pretrained: bool = False, **kwargs: Any) -> mobilenetv3.MobileNetV3:
-    """MobileNetV3-Small architecture as described in
-    `"Searching for MobileNetV3",
-    <https://arxiv.org/pdf/1905.02244.pdf>`_, with rectangular pooling.
-
-    >>> import torch
-    >>> from runeocr.engine.models import mobilenet_v3_small_r
-    >>> model = mobilenet_v3_small_r(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the MobileNetV3 architecture
-
-    Returns:
-        a torch.nn.Module
-    """
     return _mobilenet_v3(
         "mobilenet_v3_small_r",
         pretrained,
@@ -175,23 +125,6 @@ def mobilenet_v3_small_r(pretrained: bool = False, **kwargs: Any) -> mobilenetv3
 
 
 def mobilenet_v3_large(pretrained: bool = False, **kwargs: Any) -> mobilenetv3.MobileNetV3:
-    """MobileNetV3-Large architecture as described in
-    `"Searching for MobileNetV3",
-    <https://arxiv.org/pdf/1905.02244.pdf>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import mobilenet_v3_large
-    >>> model = mobilenet_v3_large(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the MobileNetV3 architecture
-
-    Returns:
-        a torch.nn.Module
-    """
     return _mobilenet_v3(
         "mobilenet_v3_large",
         pretrained,
@@ -201,23 +134,6 @@ def mobilenet_v3_large(pretrained: bool = False, **kwargs: Any) -> mobilenetv3.M
 
 
 def mobilenet_v3_large_r(pretrained: bool = False, **kwargs: Any) -> mobilenetv3.MobileNetV3:
-    """MobileNetV3-Large architecture as described in
-    `"Searching for MobileNetV3",
-    <https://arxiv.org/pdf/1905.02244.pdf>`_, with rectangular pooling.
-
-    >>> import torch
-    >>> from runeocr.engine.models import mobilenet_v3_large_r
-    >>> model = mobilenet_v3_large_r(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the MobileNetV3 architecture
-
-    Returns:
-        a torch.nn.Module
-    """
     return _mobilenet_v3(
         "mobilenet_v3_large_r",
         pretrained,
@@ -228,23 +144,6 @@ def mobilenet_v3_large_r(pretrained: bool = False, **kwargs: Any) -> mobilenetv3
 
 
 def mobilenet_v3_small_crop_orientation(pretrained: bool = False, **kwargs: Any) -> mobilenetv3.MobileNetV3:
-    """MobileNetV3-Small architecture as described in
-    `"Searching for MobileNetV3",
-    <https://arxiv.org/pdf/1905.02244.pdf>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import mobilenet_v3_small_crop_orientation
-    >>> model = mobilenet_v3_small_crop_orientation(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the MobileNetV3 architecture
-
-    Returns:
-        a torch.nn.Module
-    """
     return _mobilenet_v3(
         "mobilenet_v3_small_crop_orientation",
         pretrained,
@@ -254,23 +153,6 @@ def mobilenet_v3_small_crop_orientation(pretrained: bool = False, **kwargs: Any)
 
 
 def mobilenet_v3_small_page_orientation(pretrained: bool = False, **kwargs: Any) -> mobilenetv3.MobileNetV3:
-    """MobileNetV3-Small architecture as described in
-    `"Searching for MobileNetV3",
-    <https://arxiv.org/pdf/1905.02244.pdf>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import mobilenet_v3_small_page_orientation
-    >>> model = mobilenet_v3_small_page_orientation(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the MobileNetV3 architecture
-
-    Returns:
-        a torch.nn.Module
-    """
     return _mobilenet_v3(
         "mobilenet_v3_small_page_orientation",
         pretrained,

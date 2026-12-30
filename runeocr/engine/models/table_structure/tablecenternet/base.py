@@ -1,7 +1,3 @@
-
-
-
-
 # Credits: decode logic ported from https://github.com/dreamy-xay/TableCenterNet
 
 import math
@@ -18,9 +14,6 @@ __all__ = ["_TableCenterNet", "TableCenterNetPostProcessor"]
 
 
 def _get_logic_coords(lc_logic: np.ndarray, col_span: int, row_span: int) -> tuple[int, int, int, int]:
-    """Resolve a cell's logical coordinates (start/end column and row) from the per-corner logical
-    predictions (`lc_logic` is a (4, 2) array of [col, row] for corners TL, TR, BR, BL) and the cell span.
-    Pure numpy port of the reference `get_logic_coords`."""
     col_span = max(1, col_span)
     row_span = max(1, row_span)
     col_lc = [max(1, int(round(float(p)))) for p in lc_logic[:, 0]]
@@ -57,7 +50,6 @@ def _get_logic_coords(lc_logic: np.ndarray, col_span: int, row_span: int) -> tup
 
 
 def _bbox_overlap_query(center_polys: np.ndarray, corner_polys: np.ndarray) -> list[np.ndarray]:
-    """For each center polygon, the indices of corner polygons whose axis-aligned bounding boxes overlap."""
     c_xmin, c_xmax = center_polys[:, 0::2].min(1), center_polys[:, 0::2].max(1)
     c_ymin, c_ymax = center_polys[:, 1::2].min(1), center_polys[:, 1::2].max(1)
     k_xmin, k_xmax = corner_polys[:, 0::2].min(1), corner_polys[:, 0::2].max(1)
@@ -71,11 +63,6 @@ def _bbox_overlap_query(center_polys: np.ndarray, corner_polys: np.ndarray) -> l
 
 
 def _deskew_cells(polys: np.ndarray) -> np.ndarray:
-    """Rotate (N, 4, 2) cell quadrilaterals so the rows and columns of the table become horizontal and vertical.
-
-    The angle is the mean direction of the cell top edges modulo 90 degrees: the corner order of the cells (and a
-    rotation of the table by a multiple of 90 degrees) does not matter, the axes are matched in `_logic_from_geometry`.
-    """
     top_edges = polys[:, 1] - polys[:, 0]
     theta = np.arctan2(top_edges[:, 1], top_edges[:, 0])
     angle = float(np.arctan2(np.sin(4 * theta).mean(), np.cos(4 * theta).mean()) / 4)
@@ -86,16 +73,10 @@ def _deskew_cells(polys: np.ndarray) -> np.ndarray:
 
 
 def _cell_edges(polys: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Left, right, top and bottom edges of deskewed (N, 4, 2) cells."""
     return polys[..., 0].min(axis=1), polys[..., 0].max(axis=1), polys[..., 1].min(axis=1), polys[..., 1].max(axis=1)
 
 
 def _suppress_overlapping_cells(polys: np.ndarray, scores: np.ndarray, thresh: float = 0.7) -> np.ndarray:
-    """Indices of the cells to keep (by decreasing score) once the duplicates are removed.
-
-    The cells of a table do not overlap: a cell covering more than `thresh` of a cell with a higher score, or the
-    other way around, is a duplicate detection of the same cell.
-    """
     left, right, top, bottom = _cell_edges(_deskew_cells(polys))
     areas = np.maximum(right - left, 0) * np.maximum(bottom - top, 0)
     keep: list[int] = []
@@ -112,12 +93,6 @@ def _suppress_overlapping_cells(polys: np.ndarray, scores: np.ndarray, thresh: f
 
 
 def _cluster_lines(values: np.ndarray, tol: float) -> np.ndarray:
-    """Group 1D cell-edge positions into the sorted positions of the grid lines.
-
-    The positions shared by the most edges become lines first, and absorb every edge closer than `tol`: unlike a
-    single-linkage grouping, a few stray edges between two lines can not chain them into a single one. An isolated
-    edge (shared by no other edge) only makes a line of its own when no line lies within `1.5 * tol`.
-    """
     values = np.sort(values)
     half = tol / 2
 
@@ -125,17 +100,16 @@ def _cluster_lines(values: np.ndarray, tol: float) -> np.ndarray:
         return np.searchsorted(values, lo, "left"), np.searchsorted(values, hi, "right")
 
     lo, hi = window(values - half, values + half)
-    support = hi - lo  # number of edges around each edge (itself included)
+    support = hi - lo
     taken = np.zeros(values.size, dtype=bool)
     lines: list[float] = []
     order = np.argsort(-support, kind="stable")
-    # 1st pass: the lines shared by several edges, 2nd pass: the isolated edges
     for shared in (True, False):
         for i in order:
             if taken[i] or (shared and support[i] < 2):
                 continue
             if not shared and lines and np.min(np.abs(np.asarray(lines) - values[i])) <= 1.5 * tol:
-                taken[i] = True  # a stray edge of a cell, close to an existing line
+                taken[i] = True
                 continue
             near = values[lo[i] : hi[i]][~taken[lo[i] : hi[i]]]
             center = float(np.median(near))
@@ -147,24 +121,10 @@ def _cluster_lines(values: np.ndarray, tol: float) -> np.ndarray:
 
 
 def _index_lines(lines: np.ndarray, start: np.ndarray, end: np.ndarray, cell_size: float) -> np.ndarray:
-    """Logical index of each grid line of an axis, from the cells lying between the lines.
-
-    Every cell spans at least one index, and the lines no cell separates share an index. A gap covered by no cell
-    counts as many indices as cells of the typical size fit in it.
-
-    Args:
-        lines: the sorted positions of the grid lines, shape (L,)
-        start: index of the line each cell starts on, shape (N,)
-        end: index of the line each cell ends on (after its start line), shape (N,)
-        cell_size: the typical size of a cell along the axis
-
-    Returns:
-        the (non-decreasing) logical index of each line, shape (L,)
-    """
     values = np.zeros(lines.size, dtype=np.int64)
     for k in range(1, lines.size):
         value = values[k - 1]
-        if not np.any((start <= k - 1) & (end >= k)):  # no cell covers the gap between the 2 lines
+        if not np.any((start <= k - 1) & (end >= k)):
             value += int(round((lines[k] - lines[k - 1]) / max(cell_size, 1e-9)))
         ending = start[end == k]
         values[k] = max(value, int(values[ending].max()) + 1) if ending.size else value
@@ -172,11 +132,8 @@ def _index_lines(lines: np.ndarray, start: np.ndarray, end: np.ndarray, cell_siz
 
 
 def _align_table_logic(edges: tuple[np.ndarray, ...], logic: np.ndarray) -> np.ndarray:
-    """Align the (N, 4) logical coordinates of the cells of a table on their deskewed edges."""
     left, right, top, bottom = edges
     logic = logic.copy()
-    # The table may be rotated by any multiple of 90 degrees (or the corners ordered by the image axes): match each
-    # logical axis (columns, rows) with the geometric axis and direction its model coordinates follow
     geo_axes = [(left, right), (top, bottom)]
     corr = np.zeros((2, 2))
     for g, (lo, hi) in enumerate(geo_axes):
@@ -188,21 +145,17 @@ def _align_table_logic(edges: tuple[np.ndarray, ...], logic: np.ndarray) -> np.n
     for a, offset in enumerate((0, 2)):
         g = 1 - a if swap else a
         start_edge, end_edge = geo_axes[g]
-        if corr[g, a] < 0:  # the logical indices grow against the geometric axis
+        if corr[g, a] < 0:
             start_edge, end_edge = -end_edge, -start_edge
-        # Tolerance on the alignment of the edges, from the narrowest cells along this axis: merging the 2 lines of a
-        # narrow row / column would lose it, while the lines split from a line that no cell separates share an index
         tol = max(0.4 * float(np.percentile(end_edge - start_edge, 10)), 1e-6)
         lines = _cluster_lines(np.concatenate([start_edge, end_edge]), tol)
-        if lines.size < 2:  # degenerate (flat) cells: nothing to align
+        if lines.size < 2:
             continue
-        # Index of the line each cell starts / ends on (a cell spans at least one row / column)
         start = np.abs(start_edge[:, None] - lines[None]).argmin(axis=1)
         end = np.abs(end_edge[:, None] - lines[None]).argmin(axis=1)
         end = np.clip(end, 1, lines.size - 1)
         start = np.minimum(start, end - 1)
         values = _index_lines(lines, start, end, float(np.median(end_edge - start_edge)))
-        # Keep the absolute position the model predicts for most of the cells
         values += max(int(round(float(np.median(logic[:, offset] - values[start])))), 0)
         logic[:, offset] = values[start]
         logic[:, offset + 1] = values[end] - 1
@@ -210,19 +163,6 @@ def _align_table_logic(edges: tuple[np.ndarray, ...], logic: np.ndarray) -> np.n
 
 
 def _logic_from_geometry(polys: np.ndarray, model_logic: np.ndarray) -> np.ndarray:
-    """Make the logical coordinates `[start_col, end_col, start_row, end_row]` (0-indexed) of the (N, 4, 2) cells of a
-    table consistent with their geometry.
-
-    The cell edges are grouped into the row and column lines of the grid, indexed from the geometry (cf.
-    `_index_lines`). The model coordinates only give the direction of the axes and the absolute position of the table.
-
-    Args:
-        polys: the cells, of shape (N, 4, 2)
-        model_logic: the logical coordinates predicted by the model, of shape (N, 4)
-
-    Returns:
-        the logical coordinates, of shape (N, 4)
-    """
     logic = np.asarray(model_logic, dtype=np.int64)
     if logic.shape[0] == 0:
         return logic.copy()
@@ -230,7 +170,6 @@ def _logic_from_geometry(polys: np.ndarray, model_logic: np.ndarray) -> np.ndarr
 
 
 def _lookup_logic(lc_map: np.ndarray, x: float, y: float) -> np.ndarray:
-    """Sample the (2, H, W) logical-coordinate map at a clamped pixel location."""
     h, w = lc_map.shape[1:]
     xi = 0 if x < 0 else (w - 1 if x >= w else int(x))
     yi = 0 if y < 0 else (h - 1 if y >= h else int(y))
@@ -238,22 +177,6 @@ def _lookup_logic(lc_map: np.ndarray, x: float, y: float) -> np.ndarray:
 
 
 class TableCenterNetPostProcessor:
-    """TableCenterNet post-processor turning the model's *decoded* key-points into table cells.
-
-    The cell geometry is returned in **relative** coordinates ([0, 1] w.r.t. the model input), so the
-    predictor can undo the pre-processor's padding/resize like the other the OCR engine predictors. When
-    `assume_straight_pages=True`, geometries are axis-aligned boxes of shape `(N, 4)`; otherwise they
-    are quadrilaterals of shape `(N, 4, 2)`.
-
-    Args:
-        center_thresh: minimum score for a cell center to be kept
-        corner_thresh: minimum score for a corner to be used during relocation
-        not_relocate: if True, skip the corner-relocation step (faster, less accurate)
-        assume_straight_pages: whether the pages are assumed to be straight (i.e., no rotation)
-        geometric_logic: if True, remove the duplicate (overlapping) cells. `TablePredictor.predict_regions` then
-            indexes the rows and columns from the cell edges instead of the logical coordinates of the model
-    """
-
     def __init__(
         self,
         center_thresh: float = 0.3,
@@ -267,19 +190,18 @@ class TableCenterNetPostProcessor:
         self.not_relocate = not_relocate
         self.assume_straight_pages = assume_straight_pages
         self.geometric_logic = geometric_logic
-        # Cell score decay: cells optimised on <= 2 corners get their score scaled.
         self.cell_min_optimize_count = 2
         self.cell_decay_thresh = 0.4
 
     def _relocate(self, decoded: dict[str, np.ndarray], b: int):
-        cp = decoded["center_polygons"][b].copy()  # (Kc, 8)
-        cs = decoded["center_scores"][b].copy()  # (Kc,)
-        spans = decoded["center_spans"][b]  # (Kc, 2)
-        corner_polys = decoded["corner_polygons"][b]  # (Kn, 8)
-        corner_scores = decoded["corner_scores"][b]  # (Kn,)
-        corner_pts = decoded["corner_points"][b]  # (Kn, 2)
-        corner_logics = decoded["corner_logics"][b]  # (Kn, 2)
-        lc_map = decoded["lc"][b]  # (2, H, W)
+        cp = decoded["center_polygons"][b].copy()
+        cs = decoded["center_scores"][b].copy()
+        spans = decoded["center_spans"][b]
+        corner_polys = decoded["corner_polygons"][b]
+        corner_scores = decoded["corner_scores"][b]
+        corner_pts = decoded["corner_points"][b]
+        corner_logics = decoded["corner_logics"][b]
+        lc_map = decoded["lc"][b]
 
         valid_c = np.nonzero(cs >= self.center_thresh)[0]
         valid_k = np.nonzero(corner_scores >= self.corner_thresh)[0]
@@ -303,7 +225,6 @@ class TableCenterNetPostProcessor:
                 candidate_pts = corner_polys[j].reshape(4, 2)
                 if not contains_xy(center_poly, candidate_pts[:, 0], candidate_pts[:, 1]).any():
                     continue
-                # nearest corner index is computed on the ORIGINAL polygon
                 idx = int(np.argmin(((origin - [cx, cy]) ** 2).sum(1)))
                 ox, oy = origin[idx]
                 px, py = cell[idx]
@@ -323,7 +244,6 @@ class TableCenterNetPostProcessor:
             logic[i] = _get_logic_coords(np.stack(lc_logic), col_span, row_span)  # type: ignore[arg-type]
             cp[i] = cell.reshape(8)
 
-        # Score decay for under-optimised cells, then re-sort
         keep_high = cs >= self.center_thresh
         decay = keep_high & (corner_count <= self.cell_min_optimize_count)
         cs[decay] *= self.cell_decay_thresh
@@ -350,12 +270,11 @@ class TableCenterNetPostProcessor:
         for b in range(decoded["center_polygons"].shape[0]):
             cp, cs, logic = self._simple(decoded, b) if self.not_relocate else self._relocate(decoded, b)
             keep = cs >= self.center_thresh
-            polys = cp[keep].reshape(-1, 4, 2) / scale  # relative coordinates
+            polys = cp[keep].reshape(-1, 4, 2) / scale
             polys = np.clip(polys.astype(np.float32), 0, 1)
             scores = cs[keep].astype(np.float32)
-            logic = (logic[keep] - 1).astype(np.int32)  # start_col, end_col, start_row, end_row (0-indexed)
+            logic = (logic[keep] - 1).astype(np.int32)
             if self.geometric_logic and polys.shape[0] > 0:
-                # The logical coordinates stay the model's: `TablePredictor._region_table` indexes them from geometry
                 kept = _suppress_overlapping_cells(polys, scores)
                 polys, scores, logic = polys[kept], scores[kept], logic[kept]
             if self.assume_straight_pages:
@@ -367,9 +286,9 @@ class TableCenterNetPostProcessor:
                     else polys.reshape(0, 4, 2).astype(np.float32)
                 )
             results.append({
-                "polygons": cells,  # (N, 4) boxes or (N, 4, 2) quads in relative coordinates
+                "polygons": cells,
                 "scores": scores,
-                "logical": logic,  # start_col, end_col, start_row, end_row (0-indexed)
+                "logical": logic,
             })
         return results
 
@@ -417,7 +336,6 @@ def _polygon_area(points: list[tuple[float, float]]) -> float:
 
 
 def _interpolate_polygons(polygons: list[list[tuple]], img_size: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
-    """Fill each polygon's interior with the linear interpolation of its per-corner value."""
     final_image = np.zeros(img_size, dtype=np.float32)
     mask = np.zeros(img_size, dtype=bool)
     areas = [_polygon_area([(x, y) for x, y, _ in poly]) for poly in polygons]
@@ -448,7 +366,6 @@ def _interpolate_polygons(polygons: list[list[tuple]], img_size: tuple[int, int]
 
 
 def _interpolate_logical_map(cells_logic_coords: list, output_size: tuple[int, int]):
-    """Build the dense (2, H, W) logical-coordinate map (column map, row map) and its mask."""
     if not cells_logic_coords:
         return np.zeros((2, *output_size), np.float32), np.zeros((2, *output_size), np.float32)
     cols = [[(x, y, col) for (x, y, col, _row) in cell] for cell in cells_logic_coords]
@@ -467,21 +384,8 @@ def _build_table_target(
     max_objects: int = 3000,
     max_corners: int = 12000,
 ) -> dict[str, np.ndarray]:
-    """Render the dense TableCenterNet targets (for a single image) consumed by `TableCenterNet.compute_loss`.
-
-    Args:
-        cells: (N, 4, 2) cell quadrilaterals (corner order TL, TR, BR, BL) in **output-grid** coordinates
-        logic: (N, 4) integer logical coordinates `[start_col, end_col, start_row, end_row]` (0-indexed)
-        output_size: (H, W) of the model output grid (input size // down_ratio)
-        max_objects: maximum number of cells
-        max_corners: maximum number of distinct corners
-
-    Returns:
-        the dense target dictionary (numpy arrays) matching the reference schema
-    """
     out_h, out_w = output_size
     hm = np.zeros((2, out_h, out_w), np.float32)
-    # Center offsets live in the first `max_objects` slots, corner offsets right after them
     reg = np.zeros((max_objects + max_corners, 2), np.float32)
     ct2cn = np.zeros((max_objects, 8), np.float32)
     cn2ct = np.zeros((max_corners, 8), np.float32)
@@ -499,15 +403,13 @@ def _build_table_target(
     drawn_corners: set[str] = set()
     cells_logic_coords: list = []
 
-    # Every cell is drawn on the heat-maps and the logical map, even beyond `max_objects`: otherwise the
-    # extra cells are trained as background and the model learns to stop detecting after ~max_objects cells.
     for i in range(len(cells)):
-        slotted = i < max_objects  # whether this cell also gets regression targets
+        slotted = i < max_objects
         corners = cells[i].reshape(8).astype(np.float32).copy()
         corners[0::2] = np.clip(corners[0::2], 0, out_w - 1)
         corners[1::2] = np.clip(corners[1::2], 0, out_h - 1)
         if len(set(corners[0::2].tolist())) < 2 or len(set(corners[1::2].tolist())) < 2:
-            continue  # not an effective quad
+            continue
         xs, ys = corners[0::2], corners[1::2]
         max_x, min_x, max_y, min_y = xs.max(), xs.min(), ys.max(), ys.min()
         bbox_h, bbox_w = max_y - min_y, max_x - min_x
@@ -535,7 +437,6 @@ def _build_table_target(
         ]
         cells_logic_coords.append(clc)
         if not slotted:
-            # Heat-map only for the corners of the cells beyond `max_objects`
             for j in range(4):
                 cint = corners[j * 2 : j * 2 + 2].astype(np.int32)
                 key = f"{cint[0]}_{cint[1]}"
@@ -555,7 +456,6 @@ def _build_table_target(
             if key not in corner_dict:
                 nc = len(corner_dict)
                 if nc >= max_corners:
-                    # No regression slot left: still draw the corner so it is not trained as background
                     if key not in drawn_corners:
                         drawn_corners.add(key)
                         _draw_umich_gaussian(hm[1], cint, 2)
@@ -597,15 +497,6 @@ def _build_table_target(
 
 
 def _cells_to_polygons(cells: np.ndarray) -> np.ndarray:
-    """Convert table cells to quadrilaterals.
-
-    Args:
-        cells: relative axis-aligned boxes of shape `(N, 4)` in `(xmin, ymin, xmax, ymax)` format,
-            or quadrilaterals of shape `(N, 4, 2)`.
-
-    Returns:
-        Relative quadrilaterals of shape `(N, 4, 2)` in TL, TR, BR, BL order.
-    """
     if cells.ndim == 3 and cells.shape[1:] == (4, 2):
         return cells
     if cells.ndim == 2 and cells.shape[1:] == (4,):
@@ -623,13 +514,6 @@ def _cells_to_polygons(cells: np.ndarray) -> np.ndarray:
 
 
 class _TableCenterNet(BaseModel):
-    """TableCenterNet for table-structure recognition, as described in the official implementation
-    `<https://github.com/dreamy-xay/TableCenterNet>`_.
-
-    This base class holds the framework-agnostic target rendering (`build_target`): the dense maps consumed
-    by `compute_loss` are produced here, while `TableCenterNetPostProcessor` decodes the model output.
-    """
-
     max_objects: int = 3000
     max_corners: int = 12000
     assume_straight_pages: bool = False
@@ -639,16 +523,6 @@ class _TableCenterNet(BaseModel):
         target: list[dict[str, np.ndarray]],
         output_shape: tuple[int, int],
     ) -> dict[str, np.ndarray]:
-        """Render the dense training targets for a batch from per-image cell annotations.
-
-        Args:
-            target: one `{"cells": (N, 4) relative boxes or (N, 4, 2) relative polygons,
-                "logic": (N, 4)}` dict per image
-            output_shape: (H, W) of the model output grid (input size // down_ratio)
-
-        Returns:
-            the batched dense target dictionary (numpy arrays) matching the reference schema
-        """
         cells_per_image: list[np.ndarray] = []
         for t in target:
             cells = np.asarray(t["cells"])

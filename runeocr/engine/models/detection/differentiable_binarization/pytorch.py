@@ -1,7 +1,3 @@
-
-
-
-
 from collections.abc import Callable
 from typing import Any
 
@@ -79,36 +75,17 @@ class FeaturePyramidNetwork(nn.Module):
     def forward(self, x: list[torch.Tensor]) -> torch.Tensor:
         if len(x) != len(self.out_branches):
             raise AssertionError
-        # Conv1x1 to get the same number of channels
         _x: list[torch.Tensor] = [branch(t) for branch, t in zip(self.in_branches, x)]
         out: list[torch.Tensor] = [_x[-1]]
         for t in _x[:-1][::-1]:
             out.append(self.upsample(out[-1]) + t)
 
-        # Conv and final upsampling
         out = [branch(t) for branch, t in zip(self.out_branches, out[::-1])]
 
         return torch.cat(out, dim=1)
 
 
 class DBNet(_DBNet, nn.Module):
-    """DBNet as described in `"Real-time Scene Text Detection with Differentiable Binarization"
-    <https://arxiv.org/pdf/1911.08947.pdf>`_.
-
-    Args:
-        feature extractor: the backbone serving as feature extractor
-        head_chans: the number of channels in the head
-        deform_conv: whether to use deformable convolution
-        bin_thresh: threshold for binarization
-        box_thresh: minimal objectness score to consider a box
-        assume_straight_pages: if True, fit straight bounding boxes only
-        exportable: onnx exportable returns only logits
-        cfg: the configuration dict of the model
-        class_names: list of class names
-        mask_empty_classes: if True, a class without any box in an image is masked out of the loss (use it for
-            partially annotated data); by default the absence is supervised as background
-    """
-
     def __init__(
         self,
         feat_extractor: IntermediateLayerGetter,
@@ -134,7 +111,6 @@ class DBNet(_DBNet, nn.Module):
         self.assume_straight_pages = assume_straight_pages
 
         self.feat_extractor = feat_extractor
-        # Identify the number of channels for the head initialization
         _is_training = self.feat_extractor.training
         self.feat_extractor = self.feat_extractor.eval()
         with torch.no_grad():
@@ -145,7 +121,6 @@ class DBNet(_DBNet, nn.Module):
             self.feat_extractor = self.feat_extractor.train()
 
         self.fpn = FeaturePyramidNetwork(fpn_channels, head_chans, deform_conv)
-        # Conv1 map to channels
 
         self.prob_head = nn.Sequential(
             conv_layer(head_chans, head_chans // 4, 3, padding=1, bias=False),
@@ -171,7 +146,6 @@ class DBNet(_DBNet, nn.Module):
         )
 
         for n, m in self.named_modules():
-            # Don't override the initialization of the backbone
             if n.startswith("feat_extractor."):
                 continue
             if isinstance(m, (nn.Conv2d, DeformConv2d)):
@@ -183,12 +157,6 @@ class DBNet(_DBNet, nn.Module):
                 m.bias.data.zero_()
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
     def forward(
@@ -198,10 +166,8 @@ class DBNet(_DBNet, nn.Module):
         return_model_output: bool = False,
         return_preds: bool = False,
     ) -> dict[str, torch.Tensor]:
-        # Extract feature maps at different stages
         feats = self.feat_extractor(x)
         feats = [feats[str(idx)] for idx in range(len(feats))]
-        # Pass through the FPN
         feat_concat = self.fpn(feats)
         logits = self.prob_head(feat_concat)
 
@@ -217,7 +183,6 @@ class DBNet(_DBNet, nn.Module):
             out["out_map"] = prob_map
 
         if target is None or return_preds:
-            # Disable for torch.compile compatibility
             @torch.compiler.disable
             def _postprocess(prob_map: torch.Tensor) -> list[dict[str, Any]]:
                 return [
@@ -225,7 +190,6 @@ class DBNet(_DBNet, nn.Module):
                     for preds in self.postprocessor(prob_map.detach().cpu().permute((0, 2, 3, 1)).numpy())
                 ]
 
-            # Post-process boxes (keep only text predictions)
             out["preds"] = _postprocess(prob_map)
 
         if target is not None:
@@ -244,20 +208,6 @@ class DBNet(_DBNet, nn.Module):
         alpha: float = 0.5,
         eps: float = 1e-8,
     ) -> torch.Tensor:
-        """Compute a batch of gts, masks, thresh_gts, thresh_masks from a list of boxes
-        and a list of masks for each image. From there it computes the loss with the model output
-
-        Args:
-            out_map: output feature map of the model of shape (N, C, H, W)
-            thresh_map: threshold map of shape (N, C, H, W)
-            target: list of dictionary where each dict has a `boxes` and a `flags` entry
-            gamma: modulating factor in the focal loss formula
-            alpha: balancing factor in the focal loss formula
-            eps: epsilon factor in dice loss
-
-        Returns:
-            A loss tensor
-        """
         if gamma < 0:
             raise ValueError("Value of gamma should be greater than or equal to zero.")
 
@@ -271,32 +221,24 @@ class DBNet(_DBNet, nn.Module):
         thresh_target, thresh_mask = torch.from_numpy(targets[2]), torch.from_numpy(targets[3])
         thresh_target, thresh_mask = thresh_target.to(out_map.device), thresh_mask.to(out_map.device)
 
-        # Every term defaults to a zero that keeps the graph, so a fully masked batch does not crash
         focal_loss = dice_loss = l1_loss = out_map.sum() * 0
         focal_scale = 10.0
         if torch.any(seg_mask):
-            # Focal loss
             bce_loss = F.binary_cross_entropy_with_logits(out_map, seg_target, reduction="none")
 
             p_t = prob_map * seg_target + (1 - prob_map) * (1 - seg_target)
             alpha_t = alpha * seg_target + (1 - alpha) * (1 - seg_target)
-            # Unreduced version
             focal_loss = alpha_t * (1 - p_t) ** gamma * bce_loss
-            # Class reduced
             focal_loss = (seg_mask * focal_loss).sum((0, 1, 2, 3)) / seg_mask.sum((0, 1, 2, 3))
 
-            # Compute dice loss for each class or for approx binary_map
             if len(self.class_names) > 1:
                 dice_map = torch.softmax(out_map, dim=1)
             else:
-                # compute binary map instead
                 dice_map = 1 / (1 + torch.exp(-50.0 * (prob_map - thresh_map)))
-            # Class reduced
             inter = (seg_mask * dice_map * seg_target).sum((0, 2, 3))
             cardinality = (seg_mask * (dice_map + seg_target)).sum((0, 2, 3))
             dice_loss = (1 - 2 * inter / (cardinality + eps)).mean()
 
-        # Compute l1 loss for thresh_map
         if torch.any(thresh_mask):
             l1_loss = (torch.abs(thresh_map - thresh_target) * thresh_mask).sum() / (thresh_mask.sum() + eps)
 
@@ -315,11 +257,9 @@ def _dbnet(
 ) -> DBNet:
     pretrained_backbone = pretrained_backbone and not pretrained
 
-    # Feature extractor
     backbone = (
         backbone_fn(pretrained_backbone)
         if not arch.split("_")[1].startswith("resnet")
-        # Starting with Imagenet pretrained params introduces some NaNs in layer3 & layer4 of resnet50
         else backbone_fn(weights=None)  # type: ignore[call-arg]
     )
     if isinstance(backbone_submodule, str):
@@ -333,12 +273,8 @@ def _dbnet(
         kwargs["class_names"] = default_cfgs[arch].get("class_names", [CLASS_NAME])
     else:
         kwargs["class_names"] = sorted(kwargs["class_names"])
-    # Build the model
     model = DBNet(feat_extractor, cfg=default_cfgs[arch], **kwargs)
-    # Load pretrained parameters
     if pretrained:
-        # The number of class_names is not the same as the number of classes in the pretrained model =>
-        # remove the layer weights
         _ignore_keys = (
             ignore_keys if kwargs["class_names"] != default_cfgs[arch].get("class_names", [CLASS_NAME]) else None
         )
@@ -348,22 +284,6 @@ def _dbnet(
 
 
 def db_resnet34(pretrained: bool = False, **kwargs: Any) -> DBNet:
-    """DBNet as described in `"Real-time Scene Text Detection with Differentiable Binarization"
-    <https://arxiv.org/pdf/1911.08947.pdf>`_, using a ResNet-34 backbone.
-
-    >>> import torch
-    >>> from runeocr.engine.models import db_resnet34
-    >>> model = db_resnet34(pretrained=True)
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the DBNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _dbnet(
         "db_resnet34",
         pretrained,
@@ -381,22 +301,6 @@ def db_resnet34(pretrained: bool = False, **kwargs: Any) -> DBNet:
 
 
 def db_resnet50(pretrained: bool = False, **kwargs: Any) -> DBNet:
-    """DBNet as described in `"Real-time Scene Text Detection with Differentiable Binarization"
-    <https://arxiv.org/pdf/1911.08947.pdf>`_, using a ResNet-50 backbone.
-
-    >>> import torch
-    >>> from runeocr.engine.models import db_resnet50
-    >>> model = db_resnet50(pretrained=True)
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the DBNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _dbnet(
         "db_resnet50",
         pretrained,
@@ -414,22 +318,6 @@ def db_resnet50(pretrained: bool = False, **kwargs: Any) -> DBNet:
 
 
 def db_mobilenet_v3_large(pretrained: bool = False, **kwargs: Any) -> DBNet:
-    """DBNet as described in `"Real-time Scene Text Detection with Differentiable Binarization"
-    <https://arxiv.org/pdf/1911.08947.pdf>`_, using a MobileNet V3 Large backbone.
-
-    >>> import torch
-    >>> from runeocr.engine.models import db_mobilenet_v3_large
-    >>> model = db_mobilenet_v3_large(pretrained=True)
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the DBNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _dbnet(
         "db_mobilenet_v3_large",
         pretrained,

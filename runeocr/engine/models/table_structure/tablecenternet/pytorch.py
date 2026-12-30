@@ -1,7 +1,3 @@
-
-
-
-
 # Credits: architecture and loss ported from https://github.com/dreamy-xay/TableCenterNet
 
 from collections.abc import Callable
@@ -29,34 +25,20 @@ default_cfgs: dict[str, dict[str, Any]] = {
     },
 }
 
-# Helper functions
-
 
 def _gather_feat(feat: torch.Tensor, ind: torch.Tensor) -> torch.Tensor:
-    """Gather features at specific indices."""
     dim = feat.size(2)
     ind = ind.unsqueeze(2).expand(ind.size(0), ind.size(1), dim)
     return feat.gather(1, ind)
 
 
 def _transpose_and_gather_feat(feat: torch.Tensor, ind: torch.Tensor) -> torch.Tensor:
-    """Transpose and gather features at specific indices."""
     feat = feat.permute(0, 2, 3, 1).contiguous()
     feat = feat.view(feat.size(0), -1, feat.size(3))
     return _gather_feat(feat, ind)
 
 
-# Layers
-
-
 class DeformConv(nn.Module):
-    """A deformable convolution layer, as described in `<https://arxiv.org/abs/1703.06211>`_.
-
-    Args:
-        chi: number of input channels
-        cho: number of output channels
-    """
-
     def __init__(self, chi: int, cho: int):
         super().__init__()
         self.actf = nn.Sequential(nn.BatchNorm2d(cho, momentum=0.1), nn.ReLU(inplace=True))
@@ -67,14 +49,6 @@ class DeformConv(nn.Module):
 
 
 class IDAUp(nn.Module):
-    """Iterative Deep Aggregation for Upsampling, as described in `<https://arxiv.org/abs/1707.06484>`_.
-
-    Args:
-        o: number of output channels
-        channels: list of number of channels for each input feature map
-        up_f: list of upsampling factors for each input feature map
-    """
-
     def __init__(self, o: int, channels: list[int], up_f: list[int]):
         super().__init__()
         for i in range(1, len(channels)):
@@ -94,15 +68,6 @@ class IDAUp(nn.Module):
 
 
 class DLAUp(nn.Module):
-    """Deep Layer Aggregation for Upsampling, as described in `<https://arxiv.org/abs/1707.06484>`_.
-
-    Args:
-        startp: index of the first backbone map fed to the decoder
-        channels: list of number of channels for each input feature map
-        scales: list of upsampling factors for each input feature map
-        in_channels: list of number of input channels for each input feature map (optional)
-    """
-
     def __init__(self, startp: int, channels: list[int], scales: list[int], in_channels: list[int] | None = None):
         super().__init__()
         self.startp = startp
@@ -126,34 +91,7 @@ class DLAUp(nn.Module):
         return out
 
 
-# Model
-
-
 class TableCenterNet(nn.Module, _TableCenterNet):
-    """TableCenterNet for table-structure recognition, as described in the official implementation
-    `<https://github.com/dreamy-xay/TableCenterNet>`_.
-
-    A StarNet backbone feeds a deformable-convolution DLA decoder, followed by six dense heads
-    (`hm`, `reg`, `ct2cn`, `cn2ct`, `lc`, `sp`) describing cell centers, corners and their
-    logical coordinates.
-
-    Args:
-        feat_extractor: the StarNet backbone serving as feature extractor (returns the stem + 4 stage maps)
-        heads: mapping from head name to its number of output channels
-        head_conv: number of channels in the hidden layer of each head
-        first_level: index of the first backbone map fed to the decoder
-        last_level: index (exclusive) of the last backbone map fed to the decoder
-        center_thresh: minimum score for a cell center to be kept
-        corner_thresh: minimum score for a corner to be used during relocation
-        center_k: maximum number of cell centers
-        corner_k: maximum number of corners
-        not_relocate: if True, skip the corner-relocation step
-        geometric_logic: if True, remove the duplicate cells (cf. `TableCenterNetPostProcessor`)
-        assume_straight_pages: if True, the predictor will fit straight boxes to the cells
-        exportable: onnx exportable returns only the raw head maps
-        cfg: the configuration dict of the model
-    """
-
     def __init__(
         self,
         feat_extractor: IntermediateLayerGetter,
@@ -183,7 +121,6 @@ class TableCenterNet(nn.Module, _TableCenterNet):
         self.max_objects, self.max_corners = max_objects, max_corners
 
         self.feat_extractor = feat_extractor
-        # Identify the number of channels for the decoder initialization
         _is_training = self.feat_extractor.training
         self.feat_extractor = self.feat_extractor.eval()
         with torch.no_grad():
@@ -204,7 +141,6 @@ class TableCenterNet(nn.Module, _TableCenterNet):
                 nn.ReLU(inplace=True),
                 nn.Conv2d(head_conv, out_ch, 1, stride=1, padding=0, bias=True),
             )
-            # Reference head initialisation: detection-style bias for heatmaps, zeroed bias otherwise
             final = fc[2]
             if isinstance(final, nn.Conv2d) and final.bias is not None:
                 nn.init.constant_(final.bias, -2.19 if "hm" in head else 0.0)
@@ -219,24 +155,15 @@ class TableCenterNet(nn.Module, _TableCenterNet):
         )
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
     def _polygons_decode(self, heatmap: torch.Tensor, vec: torch.Tensor, reg: torch.Tensor, k: int):
-        """Decode key-points (cell centers or corners) into the four points of a quadrilateral."""
         batch = heatmap.size(0)
-        # NMS on heatmaps
         pad = (3 - 1) // 2
         hmax = F.max_pool2d(heatmap, (3, 3), stride=1, padding=pad)
         heatmap = heatmap * (hmax == heatmap).float()
-        # Top-K key-points
         batch, cat, height, width = heatmap.size()
-        k = min(k, height * width)  # never request more points than there are locations
+        k = min(k, height * width)
         topk_scores, topk_inds = torch.topk(heatmap.view(batch, cat, -1), k)
         topk_inds = topk_inds % (height * width)
         topk_ys = (topk_inds // width).int().float()
@@ -267,7 +194,6 @@ class TableCenterNet(nn.Module, _TableCenterNet):
         return scores, indexes, xs, ys, polygons
 
     def _forward_heads(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
-        """Run the model and return the raw head maps."""
         feats = self.feat_extractor(x)
         feats = [feats[str(idx)] for idx in range(len(feats))]
         layers = self.dla_up(feats)
@@ -277,7 +203,6 @@ class TableCenterNet(nn.Module, _TableCenterNet):
 
     @torch.compiler.disable
     def _decode(self, heads: dict[str, torch.Tensor]) -> dict[str, Any]:
-        """Decode the raw head maps into cell polygons, scores, logical coordinates and corner points."""
         hm = heads["hm"].sigmoid()
         reg = heads["reg"]
         c_scores, c_ind, _, _, c_poly = self._polygons_decode(hm[:, 0:1], heads["ct2cn"], reg, self.center_k)
@@ -287,7 +212,6 @@ class TableCenterNet(nn.Module, _TableCenterNet):
         feat_h, feat_w = hm.shape[2], hm.shape[3]
 
         def _np(t: torch.Tensor) -> np.ndarray:
-            # Cast to float32 first: relevant under autocast/AMP
             return t.detach().float().cpu().numpy()
 
         return {
@@ -311,7 +235,7 @@ class TableCenterNet(nn.Module, _TableCenterNet):
     ) -> dict[str, Any]:
         heads_out = self._forward_heads(x)
 
-        heads_out = {head: _bf16_to_float32(heads_out[head]) for head in self.heads}  # cast to float32 (AMP safe-guard)
+        heads_out = {head: _bf16_to_float32(heads_out[head]) for head in self.heads}
 
         out: dict[str, Any] = {}
 
@@ -319,11 +243,9 @@ class TableCenterNet(nn.Module, _TableCenterNet):
             return heads_out
 
         if return_model_output:
-            # Cast to float32 (the heads can be bfloat16/float16 under autocast)
             out["out_map"] = heads_out
 
         if target is None or return_preds:
-            # Disable for torch.compile compatibility
             @torch.compiler.disable
             def _postprocess(heads_out):
                 return self.postprocessor(self._decode(heads_out))
@@ -331,7 +253,6 @@ class TableCenterNet(nn.Module, _TableCenterNet):
             out["preds"] = _postprocess(heads_out)
 
         if target is not None:
-            # Disable for torch.compile compatibility (the target rendering relies on numpy/scipy)
             @torch.compiler.disable
             def _compute_loss(heads_out, target):
                 return self.compute_loss(heads_out, target)
@@ -345,43 +266,17 @@ class TableCenterNet(nn.Module, _TableCenterNet):
         output: dict[str, torch.Tensor],
         target: list[dict[str, np.ndarray]],
     ) -> torch.Tensor:
-        """Compute the multi-task TableCenterNet loss.
-
-        Args:
-            output: the raw head maps returned by the model
-            target: one `{"cells": (N, 4, 2) relative polygons, "logic": (N, 4)}` dict per image
-
-        Returns:
-            the scalar training loss
-        """
         out_h, out_w = int(output["hm"].shape[-2]), int(output["hm"].shape[-1])
-        # Render the dense targets (numpy/scipy) from the relative cell annotations
         dense_np = self.build_target(target, (out_h, out_w))
         device = output["hm"].device
         dense = {k: torch.from_numpy(v).to(device) for k, v in dense_np.items()}
-        # AMP safe-guard: compute the loss in float32
         output = {k: v.float() for k, v in output.items()}
         return self._loss_from_dense(output, dense)
 
     def _loss_from_dense(self, output: dict[str, torch.Tensor], target: dict[str, torch.Tensor]) -> torch.Tensor:
-        """Compute the multi-task TableCenterNet loss.
-
-        Args:
-            output: the raw head maps returned by the model
-            target: dense targets matching the reference schema (
-                keys:
-                hm, reg, reg_ind, reg_mask, ct_ind, ct_mask,
-                ct2cn, cn_ind, cn_mask, cn2ct, ct_cn_ind,
-                lc, lc_mask, lc_ind, lc_span
-            )
-
-        Returns:
-            the scalar training loss
-        """
         eps = 1e-4
         hm = torch.clamp(output["hm"].sigmoid(), min=eps, max=1 - eps)
 
-        # Focal loss on the center/corner heat-maps
         gt = target["hm"]
         pos_inds, neg_inds = gt.eq(1).float(), gt.lt(1).float()
         neg_weights = torch.pow(1 - gt, 4)
@@ -390,15 +285,12 @@ class TableCenterNet(nn.Module, _TableCenterNet):
         num_pos = pos_inds.sum()
         hm_loss = -neg_loss if num_pos == 0 else -(pos_loss + neg_loss) / num_pos
 
-        # L1 on the sub-pixel offsets
         reg_pred = _transpose_and_gather_feat(output["reg"], target["reg_ind"])
         reg_mask = target["reg_mask"].unsqueeze(2).expand_as(reg_pred).float()
         reg_loss = F.l1_loss(reg_pred * reg_mask, target["reg"] * reg_mask, reduction="sum") / (reg_mask.sum() + eps)
 
-        # Vector-pair loss (center<->corner offsets)
         ct2cn_loss, cn2ct_loss, invalid_loss = self._vec_pair_loss(output, target, eps)
 
-        # Logical-coordinate + span loss
         lc_coord_loss, span_diff_loss, span_loss = self._logic_coord_loss(output, target, eps)
 
         return (
@@ -495,11 +387,9 @@ def _tablecenternet(
 ) -> TableCenterNet:
     pretrained_backbone = pretrained_backbone and not pretrained
     backbone = backbone_fn(pretrained_backbone)
-    # 4 stages - all starnet variants
     feat_extractor = IntermediateLayerGetter(backbone, {str(idx): str(idx) for idx in range(5)})
 
     model = TableCenterNet(feat_extractor, cfg=default_cfgs[arch], **kwargs)
-    # Load pretrained parameters
     if pretrained:
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=None)
 
@@ -507,18 +397,4 @@ def _tablecenternet(
 
 
 def tablecenternet(pretrained: bool = False, **kwargs: Any) -> TableCenterNet:
-    """TableCenterNet with a StarNet-S3 backbone, matching the official checkpoint.
-
-    >>> import torch
-    >>> from runeocr.engine.models import tablecenternet
-    >>> model = tablecenternet(pretrained=False)
-    >>> out = model(torch.rand((1, 3, 1024, 1024), dtype=torch.float32), return_preds=True)
-
-    Args:
-        pretrained: boolean, True if model is pretrained
-        **kwargs: keyword arguments of the TableCenterNet architecture
-
-    Returns:
-        A TableCenterNet model with a StarNet-S3 backbone
-    """
     return _tablecenternet("tablecenternet", pretrained, starnet_s3, **kwargs)

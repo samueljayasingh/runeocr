@@ -1,8 +1,3 @@
-
-
-
-
-
 from copy import deepcopy
 from typing import Any
 
@@ -41,18 +36,6 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class TextNet(nn.Sequential):
-    """Implements TextNet architecture from `"FAST: Faster Arbitrarily-Shaped Text Detector with
-    Minimalist Kernel Representation" <https://arxiv.org/abs/2111.02394>`_.
-    Implementation based on the official Pytorch implementation: <https://github.com/czczup/FAST>`_.
-
-    Args:
-        stages (list[dict[str, list[int]]]): list of dictionaries containing the parameters of each stage.
-        input_shape (tuple[int, int, int], optional): Input shape of the model. Defaults to (3, 32, 32).
-        include_top (bool, optional): Whether to include the classifier head. Defaults to True.
-        num_classes (int, optional): Number of output classes. Defaults to 1000.
-        cfg (dict[str, Any], optional): Additional configuration. Defaults to None.
-    """
-
     def __init__(
         self,
         stages: list[dict[str, list[int]]],
@@ -94,12 +77,6 @@ class TextNet(nn.Sequential):
                 nn.init.constant_(m.bias, 0)
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
 
@@ -117,12 +94,8 @@ def _textnet(
     _cfg["classes"] = kwargs["classes"]
     kwargs.pop("classes")
 
-    # Build the model
     model = TextNet(**kwargs)
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if kwargs["num_classes"] != len(default_cfgs[arch]["classes"]) else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -132,23 +105,6 @@ def _textnet(
 
 
 def textnet_tiny(pretrained: bool = False, **kwargs: Any) -> TextNet:
-    """Implements TextNet architecture from `"FAST: Faster Arbitrarily-Shaped Text Detector with
-    Minimalist Kernel Representation" <https://arxiv.org/abs/2111.02394>`_.
-    Implementation based on the official Pytorch implementation: <https://github.com/czczup/FAST>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import textnet_tiny
-    >>> model = textnet_tiny(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the TextNet architecture
-
-    Returns:
-        A textnet tiny model
-    """
     return _textnet(
         "textnet_tiny",
         pretrained,
@@ -179,23 +135,6 @@ def textnet_tiny(pretrained: bool = False, **kwargs: Any) -> TextNet:
 
 
 def textnet_small(pretrained: bool = False, **kwargs: Any) -> TextNet:
-    """Implements TextNet architecture from `"FAST: Faster Arbitrarily-Shaped Text Detector with
-    Minimalist Kernel Representation" <https://arxiv.org/abs/2111.02394>`_.
-    Implementation based on the official Pytorch implementation: <https://github.com/czczup/FAST>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import textnet_small
-    >>> model = textnet_small(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the TextNet architecture
-
-    Returns:
-        A TextNet small model
-    """
     return _textnet(
         "textnet_small",
         pretrained,
@@ -226,23 +165,6 @@ def textnet_small(pretrained: bool = False, **kwargs: Any) -> TextNet:
 
 
 def textnet_base(pretrained: bool = False, **kwargs: Any) -> TextNet:
-    """Implements TextNet architecture from `"FAST: Faster Arbitrarily-Shaped Text Detector with
-    Minimalist Kernel Representation" <https://arxiv.org/abs/2111.02394>`_.
-    Implementation based on the official Pytorch implementation: <https://github.com/czczup/FAST>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import textnet_base
-    >>> model = textnet_base(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the TextNet architecture
-
-    Returns:
-        A TextNet base model
-    """
     return _textnet(
         "textnet_base",
         pretrained,

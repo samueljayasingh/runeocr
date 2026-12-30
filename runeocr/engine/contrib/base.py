@@ -1,7 +1,3 @@
-
-
-
-
 from typing import Any
 
 import numpy as np
@@ -11,16 +7,6 @@ from runeocr.engine.utils.data import download_from_url
 
 
 class _BasePredictor:
-    """
-    Base class for all predictors
-
-    Args:
-        batch_size: the batch size to use
-        url: the url to use to download a model if needed
-        model_path: the path to the model to use
-        **kwargs: additional arguments to be passed to `download_from_url`
-    """
-
     def __init__(self, batch_size: int, url: str | None = None, model_path: str | None = None, **kwargs) -> None:
         self.batch_size = batch_size
         self.session = self._init_model(url, model_path, **kwargs)
@@ -29,17 +15,6 @@ class _BasePredictor:
         self._results: list[Any] = []
 
     def _init_model(self, url: str | None = None, model_path: str | None = None, **kwargs: Any) -> Any:
-        """
-        Download the model from the given url if needed
-
-        Args:
-            url: the url to use
-            model_path: the path to the model to use
-            **kwargs: additional arguments to be passed to `download_from_url`
-
-        Returns:
-            Any: the ONNX loaded model
-        """
         requires_package("onnxruntime", "`.contrib` module requires `onnxruntime` to be installed.")
         import onnxruntime as ort
 
@@ -49,40 +24,12 @@ class _BasePredictor:
         return ort.InferenceSession(onnx_model_path, providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
 
     def preprocess(self, img: np.ndarray) -> np.ndarray:
-        """
-        Preprocess the input image
-
-        Args:
-            img: the input image to preprocess
-
-        Returns:
-            np.ndarray: the preprocessed image
-        """
         raise NotImplementedError
 
     def postprocess(self, output: list[np.ndarray], input_images: list[list[np.ndarray]]) -> Any:
-        """
-        Postprocess the model output
-
-        Args:
-            output: the model output to postprocess
-            input_images: the input images used to generate the output
-
-        Returns:
-            Any: the postprocessed output
-        """
         raise NotImplementedError
 
     def __call__(self, inputs: list[np.ndarray]) -> Any:
-        """
-        Call the model on the given inputs
-
-        Args:
-            inputs: the inputs to use
-
-        Returns:
-            Any: the postprocessed output
-        """
         self._inputs = inputs
         model_inputs = self.session.get_inputs()
 

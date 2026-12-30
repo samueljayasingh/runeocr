@@ -1,9 +1,5 @@
-
-
-
-
 import os
-import xml.etree.ElementTree as ET  # nosec B405
+import xml.etree.ElementTree as ET
 from typing import Any
 
 import numpy as np
@@ -16,25 +12,6 @@ __all__ = ["SVT"]
 
 
 class SVT(VisionDataset):
-    """SVT dataset from `"The Street View Text Dataset - UCSD Computer Vision"
-    <http://vision.ucsd.edu/~kai/svt/>`_.
-
-    .. image:: weights://
-        :align: center
-
-    >>> from runeocr.engine.datasets import SVT
-    >>> train_set = SVT(train=True, download=True)
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        train: whether the subset should be the training one
-        use_polygons: whether polygons should be considered as rotated bounding box (instead of straight ones)
-        recognition_task: whether the dataset should be used for recognition task
-        detection_task: whether the dataset should be used for detection task
-        **kwargs: keyword arguments from `VisionDataset`.
-    """
-
     URL = "http://www.iapr-tc11.org/dataset/SVT/svt.zip"
     SHA256 = "63b3d55e6b6d1e036e2a844a20c034fe3af3c32e4d914d6e0c4a3cd43df3bebf"
 
@@ -64,7 +41,6 @@ class SVT(VisionDataset):
         self.data: list[tuple[str | np.ndarray, str | dict[str, Any] | np.ndarray]] = []
         np_dtype = np.float32
 
-        # Load xml data
         tmp_root = os.path.join(self.root, "svt1") if self.SHA256 else self.root
         xml_tree = (
             ET.parse(os.path.join(tmp_root, "train.xml"))
@@ -76,13 +52,11 @@ class SVT(VisionDataset):
         for image in tqdm(iterable=xml_root, desc="Preparing and Loading SVT", total=len(xml_root)):
             name, _, _, _resolution, rectangles = image
 
-            # File existence check
             img_name = name.text
             if not img_name or not os.path.exists(os.path.join(tmp_root, img_name)):
                 raise FileNotFoundError(f"unable to locate {os.path.join(tmp_root, img_name or '')}")
 
             if use_polygons:
-                # (x, y) coordinates of top left, top right, bottom right, bottom left corners
                 _boxes = [
                     [
                         [float(rect.attrib["x"]), float(rect.attrib["y"])],
@@ -96,7 +70,6 @@ class SVT(VisionDataset):
                     for rect in rectangles
                 ]
             else:
-                # x_min, y_min, x_max, y_max
                 _boxes = [
                     [
                         float(rect.attrib["x"]),  # type: ignore[list-item]
@@ -108,7 +81,6 @@ class SVT(VisionDataset):
                 ]
 
             boxes: np.ndarray = np.asarray(_boxes, dtype=np_dtype)
-            # Get the labels
             labels = [lab.text for rect in rectangles for lab in rect]
 
             if recognition_task:

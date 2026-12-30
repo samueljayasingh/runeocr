@@ -1,7 +1,3 @@
-
-
-
-
 from typing import Any
 
 from runeocr.engine.models.utils import _CompiledModule
@@ -27,7 +23,6 @@ def _predictor(arch: Any, pretrained: bool, assume_straight_pages: bool = True, 
             assume_straight_pages=assume_straight_pages,
         )
     else:
-        # Adding the type for torch compiled models to the allowed architectures
         allowed_archs = [layout.LWDETR, _CompiledModule]
 
         if not isinstance(arch, tuple(allowed_archs)):
@@ -59,29 +54,6 @@ def layout_predictor(
     batch_size: int = 2,
     **kwargs: Any,
 ) -> LayoutPredictor:
-    """Layout prediction architecture.
-
-    >>> import numpy as np
-    >>> from runeocr.engine.models import layout_predictor
-    >>> model = layout_predictor(arch='lw_detr_s', pretrained=True)
-    >>> input_page = (255 * np.random.rand(600, 800, 3)).astype(np.uint8)
-    >>> out = model([input_page])
-
-    Args:
-        arch: name of the architecture or model itself to use (e.g. 'lw_detr_s')
-        pretrained: If True, returns a model pre-trained on our layout prediction dataset
-        assume_straight_pages: If True, fit straight boxes to the page
-        preserve_aspect_ratio: If True, pad the input document image to preserve the aspect ratio before
-            running the detection model on it
-        symmetric_pad: if True, pad the image symmetrically instead of padding at the bottom-right
-        batch_size: number of samples the model processes in parallel
-        chunk_size: maximum number of pages decoded and processed at once (32 by default): longer inputs and
-            lazy page sources (cf. `DocumentFile.from_images(..., lazy=True)`) are processed chunk by chunk
-        **kwargs: optional keyword arguments passed to the architecture
-
-    Returns:
-        Layout predictor
-    """
     return _predictor(
         arch=arch,
         pretrained=pretrained,

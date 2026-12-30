@@ -1,7 +1,3 @@
-
-
-
-
 import argparse
 import json
 import logging
@@ -22,10 +18,8 @@ from runeocr.engine.version import __version__
 
 logger = logging.getLogger(__name__)
 
-# Name of the handler installed by the CLI, so that repeated `main` calls do not stack handlers
 _CLI_HANDLER_NAME = "ocr-engine-cli"
 
-# Canonical export formats and their aliases, mirroring `Document.export_as`
 FORMAT_ALIASES: dict[str, str] = {
     "json": "json",
     "dict": "json",
@@ -40,7 +34,6 @@ FORMAT_ALIASES: dict[str, str] = {
     "hocr": "xml",
 }
 
-# Used to infer the export format from the `--output` extension when `--format` is not given
 SUFFIX_ALIASES: dict[str, str] = {
     ".json": "json",
     ".txt": "txt",
@@ -59,17 +52,8 @@ READING_DIRECTIONS = ["auto", "ltr", "rtl", "ttb-rtl", "ttb-ltr"]
 
 
 def _setup_logging(quiet: bool = False) -> None:
-    """Configure the logging of the engine package for the CLI
-
-    Only the library logger is configured, so that the CLI output stays free of the third-party
-    logs the root logger would otherwise pick up.
-
-    Args:
-        quiet: whether only errors should be logged
-    """
     engine_logger = logging.getLogger("ocr_engine")
 
-    # `main` can be called several times in the same process, so the previous handler is replaced
     for handler in list(engine_logger.handlers):
         if handler.name == _CLI_HANDLER_NAME:
             engine_logger.removeHandler(handler)
@@ -82,28 +66,12 @@ def _setup_logging(quiet: bool = False) -> None:
 
 
 def _resolve_format(args: argparse.Namespace) -> str:
-    """Resolve the canonical export format, inferring it from the output extension if needed
-
-    Args:
-        args: the parsed command-line arguments
-
-    Returns:
-        one of 'json', 'txt', 'md', 'adoc', 'html', 'xml'
-    """
     if args.format is not None:
         return FORMAT_ALIASES[args.format.strip().lower()]
     return SUFFIX_ALIASES.get(Path(args.output).suffix.lower(), "json")
 
 
 def _load_document(args: argparse.Namespace) -> ConcatSource:
-    """Open every input as a single lazy document: pages are only decoded when they are processed
-
-    Args:
-        args: the parsed command-line arguments
-
-    Returns:
-        the concatenation of the inputs, decoding its pages on demand
-    """
     pdf_kwargs: dict[str, Any] = {"scale": args.pdf_scale, "password": args.pdf_password}
 
     sources: list[PageSource] = []
@@ -112,11 +80,8 @@ def _load_document(args: argparse.Namespace) -> ConcatSource:
             if input_path.lower().startswith(("http://", "https://")):
                 sources.append(DocumentFile.from_url(input_path, lazy=True, **pdf_kwargs))
             elif _is_pdf(input_path):
-                # A PDF from its extension, or from its header for a file without any (e.g. `scan`)
                 sources.append(DocumentFile.from_pdf(input_path, lazy=True, **pdf_kwargs))
             elif Path(input_path).is_dir():
-                # A folder is expanded to the PDFs and the images it contains (non-recursively, sorted by name). With
-                # `--on_error skip`, the files that cannot be read are skipped with a warning naming them
                 folder = DocumentFile.from_files(input_path, lazy=True, pdf_kwargs=pdf_kwargs, on_error=args.on_error)
                 if len(folder) == 0:
                     logger.error(f"No readable PDF or image found in {input_path}")
@@ -129,7 +94,6 @@ def _load_document(args: argparse.Namespace) -> ConcatSource:
             logger.error(f"File not found: {input_path}")
             sys.exit(1)
         except ValueError as e:
-            # The error names the faulty file, e.g. among the files of a folder
             logger.error(f"File could not be read as a valid image or PDF: {input_path} ({e})")
             sys.exit(1)
         except Exception as e:
@@ -140,26 +104,10 @@ def _load_document(args: argparse.Namespace) -> ConcatSource:
 
 
 def _predict(model: Any, doc: ConcatSource, args: argparse.Namespace) -> tuple[Document, Exception | None]:
-    """Run the predictor on the document chunk by chunk, with a progress bar
-
-    Invalid files are reported by `_load_document`: only a page that cannot be decoded (e.g. an image with a valid
-    header but corrupted content) or an input deleted in the meantime fails here. With `--on_error skip`, such a page
-    is skipped with a warning. Otherwise the run stops at that page, and the pages before it are returned with the
-    error, so that they are not lost. Other errors (e.g. raised by the models) propagate as-is.
-
-    Args:
-        model: the predictor
-        doc: the lazy document
-        args: the parsed command-line arguments
-
-    Returns:
-        the predicted document, and the error that stopped the run (if any)
-    """
     pages: list[Any] = []
     skipped: list[int] = []
     error: Exception | None = None
     with tqdm(total=len(doc), unit="page", desc="OCR", disable=args.quiet, file=sys.stderr) as progress:
-
         def _skip(page_idx: int, page_error: Exception) -> None:
             skipped.append(page_idx)
             logger.warning(f"Skipping page {page_idx + 1} of {len(doc)}: {page_error}")
@@ -179,14 +127,6 @@ def _predict(model: Any, doc: ConcatSource, args: argparse.Namespace) -> tuple[D
 
 
 def _resolve_device(device: str | None) -> torch.device:
-    """Resolve the device the models should be loaded on
-
-    Args:
-        device: the `--device` value
-
-    Returns:
-        the resolved torch device
-    """
     if device is None or device.strip().lower() == "auto":
         return torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
     try:
@@ -197,12 +137,6 @@ def _resolve_device(device: str | None) -> torch.device:
 
 
 def _set_thresholds(model: Any, args: argparse.Namespace) -> None:
-    """Override the post-processing thresholds of the detection model
-
-    Args:
-        model: the predictor
-        args: the parsed command-line arguments
-    """
     if args.bin_thresh is None and args.box_thresh is None:
         return
 
@@ -219,15 +153,6 @@ def _set_thresholds(model: Any, args: argparse.Namespace) -> None:
 
 
 def _to_device(model: Any, args: argparse.Namespace) -> Any:
-    """Load the predictor on the requested device
-
-    Args:
-        model: the predictor
-        args: the parsed command-line arguments
-
-    Returns:
-        the predictor, loaded on the requested device
-    """
     device = _resolve_device(args.device)
     try:
         model = model.to(device)
@@ -242,15 +167,6 @@ def _to_device(model: Any, args: argparse.Namespace) -> Any:
 
 
 def _build_predictor(args: argparse.Namespace) -> Any:
-    """Instantiate the OCR predictor matching the requested options
-
-    Args:
-        args: the parsed command-line arguments
-
-    Returns:
-        the predictor
-    """
-    # Region masking is resolved by the layout model, so it has to be enabled along with `ignore_regions`
     detect_layout = args.detect_layout or bool(args.ignore_regions)
     if detect_layout and not args.detect_layout:
         logger.info("--ignore_regions requires the layout model: layout detection has been enabled")
@@ -272,12 +188,10 @@ def _build_predictor(args: argparse.Namespace) -> Any:
         "det_bs": args.det_bs,
         "reco_bs": args.reco_bs,
         "confidence_aggregation": args.confidence_aggregation,
-        # `_OCRPredictor` keyword args
         "disable_page_orientation": args.disable_page_orientation,
         "disable_crop_orientation": args.disable_crop_orientation,
         "preserve_original_coords": args.preserve_original_coords,
         "page_chunk_size": args.page_chunk_size,
-        # `DocumentBuilder` keyword args
         "resolve_lines": args.resolve_lines,
         "resolve_blocks": args.resolve_blocks,
         "paragraph_break": args.paragraph_break,
@@ -291,27 +205,11 @@ def _build_predictor(args: argparse.Namespace) -> Any:
 
 
 def _default_image_dir(output: str) -> Path:
-    """Return the default image directory in 'referenced' mode: `<output name>_images`, next to the output
-
-    Args:
-        output: the `--output` value
-
-    Returns:
-        the image directory
-    """
     path = Path(output)
     return path.with_name(f"{path.stem}_images")
 
 
 def _figure_encoder(args: argparse.Namespace) -> FigureEncoder:
-    """Build the figure encoder of the Markdown, AsciiDoc and HTML exports (links relative to the output file)
-
-    Args:
-        args: the parsed command-line arguments
-
-    Returns:
-        the figure encoder
-    """
     if args.images != "referenced":
         return FigureEncoder(args.images, image_format=args.image_format)
     image_dir = Path(args.image_dir) if args.image_dir is not None else _default_image_dir(args.output)
@@ -324,15 +222,6 @@ def _figure_encoder(args: argparse.Namespace) -> FigureEncoder:
 
 
 def _export_kwargs(fmt: str, args: argparse.Namespace) -> dict[str, Any]:
-    """Build the keyword arguments accepted by the exporter of the requested format
-
-    Args:
-        fmt: the canonical export format
-        args: the parsed command-line arguments
-
-    Returns:
-        the keyword arguments to pass to `Document.export_as`
-    """
     kwargs: dict[str, Any] = {}
     if fmt in {"json", "xml"}:
         kwargs["reading_order"] = args.reading_order
@@ -350,17 +239,6 @@ def _export_kwargs(fmt: str, args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _xml_paths(output: str, num_pages: int, page_indices: list[int] | None = None) -> list[Path]:
-    """Build one output path per page, since hOCR describes a single page per file
-
-    Args:
-        output: the `--output` value
-        num_pages: the number of exported pages
-        page_indices: the index of each exported page in the input, so that the file names keep matching the pages
-            when some of them were skipped (defaults to `range(num_pages)`)
-
-    Returns:
-        the list of paths to write to
-    """
     path = Path(output)
     if num_pages <= 1:
         return [path]
@@ -369,13 +247,6 @@ def _xml_paths(output: str, num_pages: int, page_indices: list[int] | None = Non
 
 
 def _save_results(result: Any, fmt: str, args: argparse.Namespace) -> None:
-    """Export the predictions and write them to disk
-
-    Args:
-        result: the document returned by the predictor
-        fmt: the canonical export format
-        args: the parsed command-line arguments
-    """
     kwargs = _export_kwargs(fmt, args)
     try:
         exported = result.export_as(fmt, **kwargs)
@@ -388,7 +259,6 @@ def _save_results(result: Any, fmt: str, args: argparse.Namespace) -> None:
 
     try:
         if fmt == "xml":
-            # `export_as_xml` returns one (bytes, ElementTree) tuple per page
             paths = _xml_paths(args.output, len(exported), [page.page_idx for page in result.pages])
             for path, (xml_bytes, _) in zip(paths, exported):
                 path.write_bytes(xml_bytes)
@@ -409,19 +279,15 @@ def _save_results(result: Any, fmt: str, args: argparse.Namespace) -> None:
 
 
 def main(argv=None):
-    """Main function for the the OCR engine CLI tool"""
-    # parse command-line arguments and set up the model
     args = _parse_args(argv)
     _setup_logging(args.quiet)
 
     fmt = _resolve_format(args)
 
-    # open the inputs first (pages are decoded on demand): missing or invalid files fail before the models load
     doc = _load_document(args)
 
     model = _build_predictor(args)
 
-    # perform OCR
     logger.info(f"Performing OCR on {len(doc)} page(s)...")
     result, error = _predict(model, doc, args)
 
@@ -429,13 +295,11 @@ def main(argv=None):
         logger.error(f"File could not be read as a valid image or PDF: {error}")
         if not result.pages:
             sys.exit(1)
-        # Do not lose the pages processed before the error
         logger.error(
             f"Saving the results of the {len(result.pages)} page(s) processed before the error "
             "(pass `--on_error skip` to skip the pages that cannot be read)"
         )
 
-    # save results to the requested format
     _save_results(result, fmt, args)
     if error is not None:
         sys.exit(1)
@@ -449,7 +313,6 @@ def _parse_args(argv=None):
 
     parser.add_argument("--version", action="version", version=f"RuneOCR {__version__}")
 
-    # required input path(s)
     parser.add_argument(
         "--input_path",
         type=str,
@@ -460,7 +323,6 @@ def _parse_args(argv=None):
     parser.add_argument("--pdf_password", type=str, default=None, help="password to unlock encrypted PDF files")
     parser.add_argument("--pdf_scale", type=int, default=2, help="PDF rendering scale (1 corresponds to 72dpi)")
 
-    # architecture selection
     parser.add_argument(
         "--det_arch",
         type=str,
@@ -481,7 +343,6 @@ def _parse_args(argv=None):
         help="device to load the models on, e.g. 'cpu', 'cuda', 'cuda:1' or 'mps' ('auto' picks a GPU if available)",
     )
 
-    # processing options
     parser.add_argument(
         "--assume_straight_pages",
         action=argparse.BooleanOptionalAction,
@@ -574,7 +435,6 @@ def _parse_args(argv=None):
     parser.add_argument("--disable_page_orientation", action="store_true", help="disable the page orientation model")
     parser.add_argument("--disable_crop_orientation", action="store_true", help="disable the crop orientation model")
 
-    # document assembling options
     parser.add_argument(
         "--resolve_lines",
         action=argparse.BooleanOptionalAction,
@@ -592,7 +452,6 @@ def _parse_args(argv=None):
         "--keep_reading_order", action="store_true", help="arrange the content of every page in reading order"
     )
 
-    # output options
     parser.add_argument("--output", type=str, default="results.json", help="path to output the results")
     parser.add_argument(
         "--format",

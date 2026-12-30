@@ -1,7 +1,3 @@
-
-
-
-
 import os
 from random import sample
 from typing import Any
@@ -14,31 +10,6 @@ __all__ = ["IIITHWS"]
 
 
 class IIITHWS(AbstractDataset):
-    """IIITHWS dataset from `"Generating Synthetic Data for Text Recognition"
-    <https://arxiv.org/pdf/1608.04224.pdf>`_ | `"repository" <https://github.com/kris314/hwnet>`_ |
-    `"website" <https://cvit.iiit.ac.in/research/projects/cvit-projects/matchdocimgs>`_.
-
-    >>> # NOTE: This is a pure recognition dataset without bounding box labels.
-    >>> # NOTE: You need to download the dataset.
-    >>> from runeocr.engine.datasets import IIITHWS
-    >>> train_set = IIITHWS(img_folder="/path/to/iiit-hws/Images_90K_Normalized",
-    >>>                     label_path="/path/to/IIIT-HWS-90K.txt",
-    >>>                     train=True)
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-    >>> test_set = IIITHWS(img_folder="/path/to/iiit-hws/Images_90K_Normalized",
-    >>>                    label_path="/path/to/IIIT-HWS-90K.txt")
-    >>>                    train=False)
-    >>> sample = test_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        img_folder: folder with all the images of the dataset
-        label_path: path to the file with the labels
-        train: whether the subset should be the training one
-        **kwargs: keyword arguments from `AbstractDataset`.
-    """
-
     def __init__(
         self,
         img_folder: str,
@@ -48,7 +19,6 @@ class IIITHWS(AbstractDataset):
     ) -> None:
         super().__init__(img_folder, **kwargs)
 
-        # File existence check
         if not os.path.exists(label_path) or not os.path.exists(img_folder):
             raise FileNotFoundError(f"unable to locate {label_path if not os.path.exists(label_path) else img_folder}")
 
@@ -58,7 +28,6 @@ class IIITHWS(AbstractDataset):
         with open(label_path) as f:
             annotations = f.readlines()
 
-        # Shuffle the dataset otherwise the test set will contain the same labels n times
         annotations = sample(annotations, len(annotations))
         train_samples = int(len(annotations) * 0.9)
         set_slice = slice(train_samples) if self.train else slice(train_samples, None)

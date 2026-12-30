@@ -1,7 +1,3 @@
-
-
-
-
 import glob
 import json
 import os
@@ -20,36 +16,6 @@ __all__ = ["IMGUR5K"]
 
 
 class IMGUR5K(AbstractDataset):
-    """IMGUR5K dataset from `"TextStyleBrush: Transfer of Text Aesthetics from a Single Example"
-    <https://arxiv.org/abs/2106.08385>`_ |
-    `repository <https://github.com/facebookresearch/IMGUR5K-Handwriting-Dataset>`_.
-
-    .. image:: weights://
-        :align: center
-        :width: 630
-        :height: 400
-
-    >>> # NOTE: You need to download/generate the dataset from the repository.
-    >>> from runeocr.engine.datasets import IMGUR5K
-    >>> train_set = IMGUR5K(train=True, img_folder="/path/to/IMGUR5K-Handwriting-Dataset/images",
-    >>>                     label_path="/path/to/IMGUR5K-Handwriting-Dataset/dataset_info/imgur5k_annotations.json")
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-    >>> test_set = IMGUR5K(train=False, img_folder="/path/to/IMGUR5K-Handwriting-Dataset/images",
-    >>>                    label_path="/path/to/IMGUR5K-Handwriting-Dataset/dataset_info/imgur5k_annotations.json")
-    >>> sample = test_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        img_folder: folder with all the images of the dataset
-        label_path: path to the annotations file of the dataset
-        train: whether the subset should be the training one
-        use_polygons: whether polygons should be considered as rotated bounding box (instead of straight ones)
-        recognition_task: whether the dataset should be used for recognition task
-        detection_task: whether the dataset should be used for detection task
-        **kwargs: keyword arguments from `AbstractDataset`.
-    """
-
     def __init__(
         self,
         img_folder: str,
@@ -69,7 +35,6 @@ class IMGUR5K(AbstractDataset):
                 + "To get the whole dataset with boxes and labels leave both parameters to False."
             )
 
-        # File existence check
         if not os.path.exists(label_path) or not os.path.exists(img_folder):
             raise FileNotFoundError(f"unable to locate {label_path if not os.path.exists(label_path) else img_folder}")
 
@@ -81,7 +46,6 @@ class IMGUR5K(AbstractDataset):
         train_samples = int(len(img_names) * 0.9)
         set_slice = slice(train_samples) if self.train else slice(train_samples, None)
 
-        # define folder to write IMGUR5K recognition dataset
         reco_folder_name = "IMGUR5K_recognition_train" if self.train else "IMGUR5K_recognition_test"
         reco_folder_name = "Poly_" + reco_folder_name if use_polygons else reco_folder_name
         reco_folder_path = os.path.join(os.path.dirname(self.root), reco_folder_name)
@@ -102,32 +66,25 @@ class IMGUR5K(AbstractDataset):
             img_path = Path(img_folder, img_name)
             img_id = img_name.split(".")[0]
 
-            # File existence check
             if not os.path.exists(os.path.join(self.root, img_name)):
                 raise FileNotFoundError(f"unable to locate {os.path.join(self.root, img_name)}")
 
-            # some files have no annotations which are marked with only a dot in the 'word' key
-            # ref: https://github.com/facebookresearch/IMGUR5K-Handwriting-Dataset/blob/main/README.md
             if img_id not in annotation_file["index_to_ann_map"].keys():
                 continue
             ann_ids = annotation_file["index_to_ann_map"][img_id]
             annotations = [annotation_file["ann_id"][a_id] for a_id in ann_ids]
 
             labels = [ann["word"] for ann in annotations if ann["word"] != "."]
-            # x_center, y_center, width, height, angle
             _boxes = [
                 list(map(float, ann["bounding_box"].strip("[ ]").split(", ")))
                 for ann in annotations
                 if ann["word"] != "."
             ]
-            # (x, y) coordinates of top left, top right, bottom right, bottom left corners
             box_targets = [cv2.boxPoints(((box[0], box[1]), (box[2], box[3]), box[4])) for box in _boxes]
 
             if not use_polygons:
-                # xmin, ymin, xmax, ymax
                 box_targets = [np.concatenate((points.min(0), points.max(0)), axis=-1) for points in box_targets]
 
-            # filter images without boxes
             if len(box_targets) > 0:
                 if recognition_task:
                     crops = crop_bboxes_from_image(
@@ -141,7 +98,6 @@ class IMGUR5K(AbstractDataset):
                             and len(label) < 30
                             and " " not in label
                         ):
-                            # write data to disk
                             with open(os.path.join(reco_folder_path, f"{reco_images_counter}.txt"), "w") as f:
                                 f.write(label)
                                 tmp_img = Image.fromarray(crop)

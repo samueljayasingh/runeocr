@@ -1,7 +1,3 @@
-
-
-
-
 import os
 from typing import Any
 
@@ -13,31 +9,6 @@ __all__ = ["MJSynth"]
 
 
 class MJSynth(AbstractDataset):
-    """MJSynth dataset from `"Synthetic Data and Artificial Neural Networks for Natural Scene Text Recognition"
-    <https://www.robots.ox.ac.uk/~vgg/data/text/>`_.
-
-    >>> # NOTE: This is a pure recognition dataset without bounding box labels.
-    >>> # NOTE: You need to download the dataset.
-    >>> from runeocr.engine.datasets import MJSynth
-    >>> train_set = MJSynth(img_folder="/path/to/mjsynth/mnt/ramdisk/max/90kDICT32px",
-    >>>                     label_path="/path/to/mjsynth/mnt/ramdisk/max/90kDICT32px/imlist.txt",
-    >>>                     train=True)
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-    >>> test_set = MJSynth(img_folder="/path/to/mjsynth/mnt/ramdisk/max/90kDICT32px",
-    >>>                    label_path="/path/to/mjsynth/mnt/ramdisk/max/90kDICT32px/imlist.txt")
-    >>>                    train=False)
-    >>> sample = test_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        img_folder: folder with all the images of the dataset
-        label_path: path to the file with the labels
-        train: whether the subset should be the training one
-        **kwargs: keyword arguments from `AbstractDataset`.
-    """
-
-    # filter corrupted or missing images
     BLACKLIST = [
         "./1881/4/225_Marbling_46673.jpg\n",
         "./2069/4/192_whittier_86389.jpg\n",
@@ -82,7 +53,6 @@ class MJSynth(AbstractDataset):
     ) -> None:
         super().__init__(img_folder, **kwargs)
 
-        # File existence check
         if not os.path.exists(label_path) or not os.path.exists(img_folder):
             raise FileNotFoundError(f"unable to locate {label_path if not os.path.exists(label_path) else img_folder}")
 

@@ -1,6 +1,3 @@
-
-
-
 import logging
 import math
 from functools import lru_cache
@@ -18,19 +15,16 @@ logger = logging.getLogger(__name__)
 
 
 class _Word(NamedTuple):
-    """A word to render, with its text, position, size and rotation."""
-
     value: str
     x: int
     y: int
     width: int
     height: int
-    angle: float  # degrees, counter-clockwise
+    angle: float
 
 
 @lru_cache(maxsize=256)
 def _cached_font(font_family: str | None, font_size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    """Memoized font loader: avoids re-reading the font file for every word."""
     try:
         return get_font(font_family, max(font_size, 1))
     except Exception:  # pragma: no cover
@@ -40,12 +34,10 @@ def _cached_font(font_family: str | None, font_size: int) -> ImageFont.FreeTypeF
 
 @lru_cache(maxsize=1)
 def _warn_rotation_once() -> None:  # pragma: no cover
-    # lru_cache is thread-safe "warn once" semantics without a mutable global
     logger.warning("Polygons with larger rotations may lead to slightly inaccurate rendering")
 
 
 def _points(geometry: Any) -> list[tuple[float, float]] | None:
-    """Validate a geometry and return its points, or None if it is unusable."""
     try:
         points = [(float(x), float(y)) for x, y in geometry]
     except (TypeError, ValueError):
@@ -56,25 +48,21 @@ def _points(geometry: Any) -> list[tuple[float, float]] | None:
 
 
 def _polygon_angle(polygon: list[tuple[float, float]], w: int, h: int) -> float:
-    """Estimate the rotation angle (degrees, counter-clockwise) from the top edge of a 4-point polygon."""
     (x0, y0), (x1, y1) = polygon[0], polygon[1]
     return -math.degrees(math.atan2((y1 - y0) * h, (x1 - x0) * w))
 
 
 def _text_width(font: ImageFont.FreeTypeFont | ImageFont.ImageFont, text: str, stroke: int = 0) -> int:
-    """Width from the drawing origin to the right edge of the ink, so the left bearing counts."""
     bbox = font.getbbox(text)
     return max(math.ceil(bbox[2]) + 2 * stroke, 1)
 
 
 def _text_height(font: ImageFont.FreeTypeFont | ImageFont.ImageFont, text: str) -> int:
-    """Height from the top of the ink to the bottom, so the ascender counts."""
     bbox = font.getbbox(text)
     return max(int(bbox[3]) - int(bbox[1]), 1)
 
 
 def _text_vspan(font: ImageFont.FreeTypeFont | ImageFont.ImageFont, text: str) -> int:
-    """Ascender-to-descender span: the vertical extent the "lm" anchor is centered on."""
     try:
         ascent, descent = font.getmetrics()  # type: ignore[union-attr]
         return max(ascent + descent, 1)
@@ -90,12 +78,9 @@ def _fit_font_size(
     min_font_size: int,
     max_font_size: int,
 ) -> int:
-    """Directly estimate the largest font size fitting the box (text width scales ~linearly with size)."""
     font_size = max(min(box_h, max_font_size), min_font_size)
     try:
         font = _cached_font(font_family, font_size)
-        # A font size is an em size while the box bounds the ink, so scale on the measured ink:
-        # without this the text is rendered noticeably smaller than the box it was detected in.
         scale = min(box_w / _text_width(font, text), box_h / _text_height(font, text))
         font_size = max(min(int(font_size * scale), max_font_size), min_font_size)
     except ValueError:  # pragma: no cover
@@ -109,7 +94,6 @@ def _fit_line_font_size(
     min_font_size: int,
     max_font_size: int,
 ) -> int:
-    """Find one font size for a whole line, driven by the median word box."""
     font_size = max(min(int(np.median([word.height for word in words])), max_font_size), min_font_size)
     try:
         font = _cached_font(font_family, font_size)
@@ -124,13 +108,6 @@ def _fit_line_font_size(
 
 
 def _harmonize(sizes: list[int], tolerance: float = 0.2, passes: int = 4) -> list[int]:
-    """Snap font sizes that are close to each other onto one common size.
-
-    Boxes for one and the same typeface come out a pixel or two apart from line to line, and
-    rendering every line at its own size is what makes a synthesized page look ragged. Sizes
-    within `tolerance` of each other collapse onto their median, while genuinely different sizes
-    - a headline, a caption, small print - stay apart.
-    """
     values = np.array(sizes, dtype=float)
     for _ in range(passes):
         snapped = np.array([float(np.median(values[np.abs(values - size) <= tolerance * size])) for size in values])
@@ -141,7 +118,6 @@ def _harmonize(sizes: list[int], tolerance: float = 0.2, passes: int = 4) -> lis
 
 
 def _stroke(font_size: int, bold: bool) -> int:
-    """Outline width that sets a face in bold, kept in one place so every entry gets one weight."""
     return max(round(font_size / 32), 1) if bold else 0
 
 
@@ -154,11 +130,6 @@ def _draw_word(
     anchor: str = "lm",
     stroke: int = 0,
 ) -> None:
-    """Draw a word, falling back to ASCII if the font cannot render it.
-
-    `stroke` outlines the glyphs in their own colour, which is how a heading is set in bold without
-    a second font file
-    """
     try:
         try:
             d.text(xy, text, font=font, fill=fill, anchor=anchor, stroke_width=stroke, stroke_fill=fill)
@@ -166,7 +137,6 @@ def _draw_word(
             d.text(xy, anyascii(text), font=font, fill=fill, anchor=anchor, stroke_width=stroke, stroke_fill=fill)
     except Exception:  # pragma: no cover
         try:
-            # Anchors are rejected by bitmap fonts, which would otherwise leave the page blank
             d.text(xy, anyascii(text), font=font, fill=fill)
         except Exception:
             logger.warning(f"Could not render word: {text}")
@@ -182,7 +152,6 @@ def _paste_word(
     squeeze: float = 1.0,
     stroke: int = 0,
 ) -> None:
-    """Render a word on a transparent patch, condense and rotate it, then paste it."""
     pad = 2 + stroke
     patch = Image.new(
         "RGBA",
@@ -196,7 +165,6 @@ def _paste_word(
 
     anchor_x, anchor_y = float(pad), patch.height / 2
     if abs(angle) > 3:
-        # rotate() turns the patch about its centre and expands the canvas, so follow the anchor
         theta = math.radians(angle)
         dx, dy = anchor_x - patch.width / 2, anchor_y - patch.height / 2
         patch = patch.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC)
@@ -206,7 +174,6 @@ def _paste_word(
 
 
 def _tilt(words: list[_Word], sample: int = 64) -> float | None:
-    """Direction of a line in degrees, read from where its words sit, or None if they disagree."""
     if len(words) < 4:
         return None
     if len(words) > sample:
@@ -216,7 +183,7 @@ def _tilt(words: list[_Word], sample: int = 64) -> float | None:
     ys = np.array([word.y for word in words], dtype=float)
     height = float(np.median([word.height for word in words]))
     dx, dy = xs[:, None] - xs[None, :], ys[:, None] - ys[None, :]
-    spread = np.abs(dx) > height  # pairs too close together only measure box noise
+    spread = np.abs(dx) > height
     if not spread.any():
         return None
     slopes = dy[spread] / dx[spread]
@@ -227,23 +194,20 @@ def _tilt(words: list[_Word], sample: int = 64) -> float | None:
 
 
 def _unrotate_box(word: _Word, angle: float) -> _Word:
-    """Recover the text extent and leading-edge anchor of a word from its axis-aligned box."""
     s, c = abs(math.sin(math.radians(angle))), abs(math.cos(math.radians(angle)))
     det = c * c - s * s
-    if det < 0.2:  # past ~39 degrees the inversion stops being trustworthy
+    if det < 0.2:
         return word
     width = (word.width * c - word.height * s) / det
     height = (word.height * c - word.width * s) / det
     if width < 1 or height < 1:
         return word
-    # The anchor moves from the middle of the box edge to the middle of the leading edge of the text
     x = word.x + height * s / 2
     y = word.y - word.height / 2 + height * c / 2 if angle < 0 else word.y + word.height / 2 - height * c / 2
     return word._replace(x=round(x), y=round(y), width=round(width), height=round(height), angle=angle)
 
 
 def _space_width(font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> float:
-    """Half of the font's own space advance: the least gap that still reads as a word break."""
     try:
         return max(float(font.getlength(" ")) / 2, 1.0)
     except Exception:  # pragma: no cover - a bitmap font may not measure a space
@@ -251,7 +215,6 @@ def _space_width(font: ImageFont.FreeTypeFont | ImageFont.ImageFont) -> float:
 
 
 def _entry_words(entry: dict[str, Any], w: int, h: int) -> list[_Word]:
-    """Collect the renderable words of a line entry, in pixel coordinates."""
     words = []
     for word in entry.get("words") or []:
         if not isinstance(word, dict):
@@ -266,7 +229,6 @@ def _entry_words(entry: dict[str, Any], w: int, h: int) -> list[_Word]:
             x1, y1 = int(round(w * gx1)), int(round(h * gy1))
             words.append(_Word(value, min(x0, x1), (y0 + y1) // 2, max(abs(x1 - x0), 1), max(abs(y1 - y0), 1), 0.0))
         else:
-            # True text-direction extent: length of the top edge / left edge in pixels
             width = math.hypot((geom[1][0] - geom[0][0]) * w, (geom[1][1] - geom[0][1]) * h)
             height = math.hypot((geom[2][0] - geom[1][0]) * w, (geom[2][1] - geom[1][1]) * h)
             words.append(
@@ -279,16 +241,11 @@ def _entry_words(entry: dict[str, Any], w: int, h: int) -> list[_Word]:
                     _polygon_angle(geom, w, h),
                 )
             )
-    # An upright box carries no angle of its own, so a tilted line has to be recognised from where
-    # its words sit before anything can be sized off boxes that the tilt has inflated
     tilt = _tilt(words) if words and not any(word.angle for word in words) else None
     return [_unrotate_box(word, tilt) for word in words] if tilt and abs(tilt) >= 3 else words
 
 
 def _line_axis(words: list[_Word]) -> tuple[float, float, float, float, float]:
-    """The baseline of a line: its origin, its unit direction and its angle."""
-    # Where the words sit pins the direction down far more tightly than their own corners do,
-    # so the box angles are only a fallback for lines too short to read a trend from
     angle = _tilt(words)
     if angle is None:
         angle = _median_angle(words)
@@ -300,13 +257,6 @@ def _line_axis(words: list[_Word]) -> tuple[float, float, float, float, float]:
 
 
 def _place_words(offsets: list[float], widths: list[float], space: float, budget: float) -> tuple[list[float], float]:
-    """Keep every word where it was detected, unless that would run it into its neighbour.
-
-    A word only moves when the word before it needs the room, and if the line then overruns the
-    space it was detected in, the whole line is condensed by a single factor - so words never
-    overlap, and the ones that had to give way still share the size of the rest of the page.
-    """
-
     def run(squeeze: float) -> list[float]:
         cursor, placed = -math.inf, []
         for offset, width in zip(offsets, widths):
@@ -316,7 +266,7 @@ def _place_words(offsets: list[float], widths: list[float], space: float, budget
         return placed
 
     placed, squeeze = run(1.0), 1.0
-    for _ in range(3):  # pushes shrink as the line condenses, so a few passes converge
+    for _ in range(3):
         end = placed[-1] + squeeze * widths[-1]
         if end <= budget or budget <= 0:
             break
@@ -326,16 +276,14 @@ def _place_words(offsets: list[float], widths: list[float], space: float, budget
 
 
 def _median_angle(words: list[_Word]) -> float:
-    """Median of the word angles, folded so they all lie within a quarter turn of zero."""
     return float(np.median([(word.angle + 90) % 180 - 90 for word in words]))
 
 
 def _split_rows(words: list[_Word]) -> list[list[_Word]]:
-    """Split a group of words into the separate baselines they actually sit on."""
     if len(words) < 2:
         return [words]
     theta = math.radians(_median_angle(words))
-    vx, vy = math.sin(theta), math.cos(theta)  # across the text direction
+    vx, vy = math.sin(theta), math.cos(theta)
     tolerance = 0.8 * float(np.median([word.height for word in words]))
     ordered = sorted(words, key=lambda word: word.x * vx + word.y * vy)
     rows, current = [], [ordered[0]]
@@ -359,11 +307,9 @@ def _place_word(
     squeeze: float = 1.0,
     stroke: int = 0,
 ) -> None:
-    """Put one word on the page: straight onto it when it can be, on a patch when it cannot."""
     if abs(angle) > 3 or squeeze < 1.0:
         _paste_word(response, text, font, position, fill, angle, squeeze, stroke)
     else:
-        # "lm" anchor: vertically centered on the baseline, no ascender-offset drift
         _draw_word(d, position, text, font, fill, anchor="lm", stroke=stroke)
 
 
@@ -376,7 +322,6 @@ def _synthesize_line(
     text_color: tuple[int, int, int],
     bold: bool = False,
 ) -> None:
-    """Draw a line, as one row per baseline its words turn out to share."""
     for row in _split_rows(words):
         _synthesize_row(response, row, font_size, font_family, min_font_size, text_color, bold)
 
@@ -390,7 +335,6 @@ def _synthesize_row(
     text_color: tuple[int, int, int],
     bold: bool = False,
 ) -> None:
-    """Draw the words of one row at one font size, spaced so that none can overlap the next."""
     ox, oy, ux, uy, angle = _line_axis(words)
     along = sorted(((word.x - ox) * ux + (word.y - oy) * uy, word) for word in words)
     offsets = [offset for offset, _ in along]
@@ -399,16 +343,10 @@ def _synthesize_row(
 
     for _ in range(2):
         font = _cached_font(font_family, font_size)
-        # A bold face is set by outlining the glyphs, which widens them: the layout has to allow
-        # for that or the extra weight would spill over the following word
         stroke = _stroke(font_size, bold)
         squeezes = [max(min(1.0, word.width / _text_width(font, word.value, stroke)), 0.5) for word in words]
         widths = [squeeze * _text_width(font, word.value, stroke) for squeeze, word in zip(squeezes, words)]
-        # The boxes cannot supply the spacing (a detector dilates them), so the layout keeps at
-        # least a readable gap of its own between one word and the next
         placed, line_squeeze = _place_words(offsets, widths, _space_width(font), budget)
-        # A line that would have to be condensed to less than half is not crowded but mis-sized:
-        # a smaller face keeps it readable instead of squashing the glyphs to nothing.
         if line_squeeze > 0.5 or font_size <= min_font_size:
             break
         font_size = max(int(font_size * 2 * line_squeeze), min_font_size)
@@ -431,16 +369,12 @@ def _synthesize_value(
     text_color: tuple[int, int, int],
     bold: bool = False,
 ) -> None:
-    """Draw a single value (a word entry, or a KIE prediction) inside its own box."""
     text = str(entry["value"])
-    # Measure along the text direction, not on the axis-aligned bounding box
     box_w = max(int(round(math.hypot((polygon[1][0] - polygon[0][0]) * w, (polygon[1][1] - polygon[0][1]) * h))), 1)
     font = _cached_font(font_family, font_size)
-    # Anchor on the middle of the leading edge, like the "lm" anchor of flat text
     x = int(round(w * (polygon[0][0] + polygon[3][0]) / 2))
     y = int(round(h * (polygon[0][1] + polygon[3][1]) / 2))
     stroke = _stroke(font_size, bold)
-    # stay inside the box, do not run into the next field
     squeeze = min(1.0, box_w / _text_width(font, text, stroke))
     _place_word(response, ImageDraw.Draw(response), text, font, (x, y), text_color, angle, squeeze, stroke)
 
@@ -451,7 +385,6 @@ def _draw_confidence(
     box: tuple[int, int, int, int],
     font_family: str | None,
 ) -> None:
-    """Outline the entry and label it with its confidence. Blue: p=1, red: p=0."""
     xmin, ymin, xmax, ymax = box
     box_width, box_height = max(xmax - xmin, 1), max(ymax - ymin, 1)
     confidences = [
@@ -470,24 +403,19 @@ def _draw_confidence(
 
     d = ImageDraw.Draw(response)
     d.rectangle([(xmin, ymin), (xmax, ymax)], outline=color, width=2)
-    # Scale the confidence label with the box instead of a hardcoded size
     prob_font = _cached_font(font_family, max(min(box_height // 2, 20), 10))
     prob_text = f"{confidence:.2f}"
     prob_width, prob_height = _text_width(prob_font, prob_text), _text_height(prob_font, prob_text)
     prob_x = xmin + (box_width - prob_width) // 2
-    # The label goes above the box it belongs to, and inside it when the box is against the top of
-    # the page: clamping to the page edge instead would draw the label over its own outline.
     prob_y = ymin - prob_height - 2 if ymin - prob_height - 2 >= 0 else ymin + 3
     _draw_word(d, (int(prob_x), int(prob_y)), prob_text, prob_font, color, anchor="lt")
 
 
 def _region_kind(kind: str) -> str:
-    """Normalize a layout class name so 'Section-header', 'section header' and 'SECTION_HEADER' match."""
     return "".join(character for character in kind.lower() if character.isalnum())
 
 
 def _region_type(regions: list[tuple[tuple[int, int, int, int], str]], point: tuple[int, int]) -> str:
-    """Type of the smallest layout region holding a point, or "" if it falls outside them all."""
     holding = [(box, kind) for box, kind in regions if box[0] <= point[0] <= box[2] and box[1] <= point[1] <= box[3]]
     if not holding:
         return ""
@@ -502,7 +430,6 @@ def _draw_region(
     label: str = "",
     font_family: str | None = None,
 ) -> None:
-    """Outline a region of the page and, if it is roomy enough, name it."""
     xmin, ymin, xmax, ymax = box
     d = ImageDraw.Draw(response)
     d.rectangle([(xmin, ymin), (xmax, ymax)], outline=color, width=2)
@@ -515,7 +442,6 @@ def _draw_region(
 def _entry_geometry(
     entry: dict[str, Any], w: int, h: int
 ) -> tuple[list[tuple[float, float]], float, tuple[int, int, int, int]] | None:
-    """Normalize an entry geometry to a 4-point polygon, its angle and its pixel bounding box."""
     geometry = _points(entry.get("geometry"))
     if geometry is None:
         return None
@@ -546,7 +472,6 @@ def _entry_font_size(
     min_font_size: int,
     max_font_size: int,
 ) -> int:
-    """The size this entry would like, before it is harmonized with the rest of the page."""
     if words:
         return _fit_line_font_size(words, font_family, min_font_size, max_font_size)
     box_w = max(int(round(math.hypot((polygon[1][0] - polygon[0][0]) * w, (polygon[1][1] - polygon[0][1]) * h))), 1)
@@ -555,7 +480,6 @@ def _entry_font_size(
 
 
 def _page_size(page: dict[str, Any]) -> tuple[int, int]:
-    """Validate the page dimensions before allocating the canvas."""
     try:
         h, w = (int(round(float(value))) for value in page["dimensions"])
     except Exception as exc:
@@ -578,7 +502,6 @@ def _render(
     text_color: tuple[int, int, int],
     draw_placeholders: bool,
 ) -> np.ndarray:
-    """Render entries onto a blank page at one harmonized set of font sizes."""
     if min_font_size < 1 or max_font_size < min_font_size:
         raise ValueError(
             f"font sizes must satisfy 1 <= min_font_size <= max_font_size, got {(min_font_size, max_font_size)}"
@@ -604,11 +527,6 @@ def _render(
             continue
         prepared.append((entry, polygon, angle, box, words, size))
 
-    # The grid of a table, and the outline of a region holding no text of its own - a picture, a
-    # formula, a region the predictor was told to ignore - are both stand-ins for structure the page
-    # carries but its text does not. Neither is content, so both are drawn only when the caller asks
-    # for placeholders, and then in a tone leaning towards the page itself so they stay quiet under
-    # the text that is laid over them.
     faint: tuple[int, int, int] = tuple((2 * back + fore) // 3 for back, fore in zip(background_color, text_color))  # type: ignore[assignment]
     filled: list[tuple[int, int]] = []
     if draw_placeholders:
@@ -634,18 +552,13 @@ def _render(
             _draw_region(response, geometry[2], faint, str(region.get("type", "")).strip(), font_family)
 
     sizes = [size for *_, size in prepared]
-    # A page that is nothing but a table - a cropped invoice, a receipt - has no body text to borrow a size from,
-    # so half the height of the row stands in for the padding a cell carries.
     body = [size for (entry, *_), size in zip(prepared, sizes) if "row_start" not in entry]
     page_size = int(np.median(body)) if body else 0
     for index, ((entry, _, _, box, _, _), size) in enumerate(zip(prepared, sizes)):
         if "row_start" not in entry:
             continue
-        # A page that is nothing but a table - a cropped invoice, a receipt - has no body text to
-        # borrow a size from, so half the height of the row stands in for the padding a cell carries
         cap = page_size or max((box[3] - box[1]) // 2, 1)
         sizes[index] = max(min(size, cap), min_font_size)
-    # Harmonizing inside a region rather than across the whole page is what keeps a section header its own size
     grouped: dict[str, list[int]] = {}
     for index, (_, _, _, box, _, _) in enumerate(prepared):
         centre = ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
@@ -681,22 +594,6 @@ def synthesize_page(
     text_color: tuple[int, int, int] = (0, 0, 0),
     draw_placeholders: bool = False,
 ) -> np.ndarray:
-    """Draw the content of the element page (OCR response) on a blank page.
-
-    Args:
-        page: exported Page object to represent
-        draw_proba: if True, draw words in colors to represent confidence. Blue: p=1, red: p=0
-        font_family: family of the font
-        min_font_size: minimum font size
-        max_font_size: maximum font size
-        background_color: RGB color of the page background
-        text_color: RGB color of the rendered text
-        draw_placeholders: if True, draw the grid of the recognized tables and outline the layout
-            regions holding no text of their own
-
-    Returns:
-        the synthesized page
-    """
     entries = [
         line
         for block in page.get("blocks") or []
@@ -704,8 +601,6 @@ def synthesize_page(
         for line in block.get("lines") or []
         if isinstance(line, dict)
     ]
-    # Words falling in a table are regrouped into its cells and removed from the blocks, so the
-    # cells are the only place that text still exists
     entries += [
         cell
         for table in page.get("tables") or []
@@ -736,22 +631,6 @@ def synthesize_kie_page(
     text_color: tuple[int, int, int] = (0, 0, 0),
     draw_placeholders: bool = False,
 ) -> np.ndarray:
-    """Draw the content of the element page (KIE OCR response) on a blank page.
-
-    Args:
-        page: exported Page object to represent
-        draw_proba: if True, draw words in colors to represent confidence. Blue: p=1, red: p=0
-        font_family: family of the font
-        min_font_size: minimum font size
-        max_font_size: maximum font size
-        background_color: RGB color of the page background
-        text_color: RGB color of the rendered text
-        draw_placeholders: if True, draw the grid of the recognized tables and outline the layout
-            regions holding no text of their own
-
-    Returns:
-        the synthesized page
-    """
     predictions = [
         prediction
         for predictions in (page.get("predictions") or {}).values()

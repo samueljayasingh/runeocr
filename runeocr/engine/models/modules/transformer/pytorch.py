@@ -1,7 +1,3 @@
-
-
-
-
 # This module 'transformer.py' is inspired by https://github.com/wenwenyu/MASTER-pytorch and Decoder is borrowed
 
 import math
@@ -17,13 +13,10 @@ __all__ = ["Decoder", "PositionalEncoding", "EncoderBlock", "MultiHeadAttention"
 
 
 class PositionalEncoding(nn.Module):
-    """Compute positional encoding"""
-
     def __init__(self, d_model: int, dropout: float = 0.1, max_len: int = 5000) -> None:
         super(PositionalEncoding, self).__init__()
         self.dropout = nn.Dropout(p=dropout)
 
-        # Compute the positional encodings once in log space.
         pe = torch.zeros(max_len, d_model)
         position = torch.arange(0, max_len).unsqueeze(1).float()
         div_term = torch.exp(torch.arange(0, d_model, 2).float() * -(math.log(10000.0) / d_model))
@@ -32,15 +25,6 @@ class PositionalEncoding(nn.Module):
         self.register_buffer("pe", pe.unsqueeze(0))
 
     def forward(self, x: torch.Tensor, start: int = 0) -> torch.Tensor:
-        """Forward pass
-
-        Args:
-            x: embeddings (batch, max_len, d_model)
-            start: position of the first embedding in the sequence (e.g. for incremental decoding)
-
-        Returns:
-            positional embeddings (batch, max_len, d_model)
-        """
         x = x + self.pe[:, start : start + x.size(1)]  # type: ignore[index]
         return self.dropout(x)
 
@@ -48,31 +32,16 @@ class PositionalEncoding(nn.Module):
 def scaled_dot_product_attention(
     query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, mask: torch.Tensor | None = None
 ) -> tuple[torch.Tensor, None]:
-    """Scaled Dot-Product Attention, with the fused kernels of PyTorch (the attention weights are not materialized)
-
-    Args:
-        query: queries of shape (*, L, E)
-        key: keys of shape (*, S, E)
-        value: values of shape (*, S, E)
-        mask: optional mask broadcastable to (*, L, S), where 0 marks the keys a query must not attend to
-
-    Returns:
-        the attention output of shape (*, L, E), and None in place of the attention weights
-    """
-    # NOTE: the boolean mask is derived with an int comparison, to ensure the ONNX compatibility
     attn_mask = None if mask is None else mask != 0
     return F.scaled_dot_product_attention(query, key, value, attn_mask=attn_mask), None
 
 
 class PositionwiseFeedForward(nn.Sequential):
-    """Position-wise Feed-Forward Network"""
-
     def __init__(
         self, d_model: int, ffd: int, dropout: float = 0.1, activation_fct: Callable[[Any], Any] | None = None
     ) -> None:
         super().__init__(  # type: ignore[call-overload]
             nn.Linear(d_model, ffd),
-            # A new module per instance: a default instance would be shared by every layer of every model
             nn.ReLU() if activation_fct is None else activation_fct,
             nn.Dropout(p=dropout),
             nn.Linear(ffd, d_model),
@@ -81,8 +50,6 @@ class PositionwiseFeedForward(nn.Sequential):
 
 
 class MultiHeadAttention(nn.Module):
-    """Multi-Head Attention"""
-
     def __init__(self, num_heads: int, d_model: int, dropout: float = 0.1) -> None:
         super().__init__()
         assert d_model % num_heads == 0, "d_model must be divisible by num_heads"
@@ -94,45 +61,21 @@ class MultiHeadAttention(nn.Module):
         self.output_linear = nn.Linear(d_model, d_model)
 
     def _split_heads(self, x: torch.Tensor) -> torch.Tensor:
-        # (N, L, d_model) --> (N, num_heads, L, d_k)
         return x.view(x.size(0), -1, self.num_heads, self.d_k).transpose(1, 2)
 
     def project_kv(self, key: torch.Tensor, value: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Project the keys and values, e.g. once for the steps of an incremental decoding
-
-        Args:
-            key: keys of shape (N, S, d_model)
-            value: values of shape (N, S, d_model)
-
-        Returns:
-            the projected keys and values, of shape (N, num_heads, S, d_k)
-        """
         return self._split_heads(self.linear_layers[1](key)), self._split_heads(self.linear_layers[2](value))
 
     def attend(
         self, query: torch.Tensor, key: torch.Tensor, value: torch.Tensor, mask: torch.Tensor | None = None
     ) -> torch.Tensor:
-        """Attention of the queries over keys and values projected with `project_kv`
-
-        Args:
-            query: queries of shape (N, L, d_model)
-            key: projected keys of shape (N, num_heads, S, d_k)
-            value: projected values of shape (N, num_heads, S, d_k)
-            mask: optional mask broadcastable to (N, num_heads, L, S), where 0 marks the masked keys
-
-        Returns:
-            the attention output of shape (N, L, d_model)
-        """
         x, _ = scaled_dot_product_attention(self._split_heads(self.linear_layers[0](query)), key, value, mask=mask)
-        # Concat attention heads
         x = x.transpose(1, 2).contiguous().view(query.size(0), -1, self.num_heads * self.d_k)
         return self.output_linear(x)
 
     def attend_transposed(
         self, query: torch.Tensor, key_t: torch.Tensor, value: torch.Tensor, mask: torch.Tensor | None = None
     ) -> torch.Tensor:
-        """Attention (inference) over keys transposed beforehand, of shape (N, num_heads, d_k, S): an exported decoding
-        loop then has no transpose of the keys at each step (cf. `attend` for the other arguments)"""
         scores = torch.matmul(self._split_heads(self.linear_layers[0](query)), key_t) * self.d_k**-0.5
         if mask is not None:
             scores = scores.masked_fill(mask == 0, float("-inf"))
@@ -144,14 +87,12 @@ class MultiHeadAttention(nn.Module):
 
 
 class EncoderBlock(nn.Module):
-    """Transformer Encoder Block"""
-
     def __init__(
         self,
         num_layers: int,
         num_heads: int,
         d_model: int,
-        dff: int,  # hidden dimension of the feedforward network
+        dff: int,
         dropout: float,
         activation_fct: Callable[[Any], Any] | None = None,
     ) -> None:
@@ -168,7 +109,6 @@ class EncoderBlock(nn.Module):
             MultiHeadAttention(num_heads, d_model, dropout) for _ in range(self.num_layers)
         ])
         self.position_feed_forward = nn.ModuleList([
-            # deepcopy: one activation module per layer instead of one shared by all of them
             PositionwiseFeedForward(d_model, dff, dropout, deepcopy(activation_fct))
             for _ in range(self.num_layers)
         ])
@@ -182,13 +122,10 @@ class EncoderBlock(nn.Module):
             normed_output = self.layer_norm_attention(output)
             output = output + self.dropout(self.position_feed_forward[i](normed_output))
 
-        # (batch_size, seq_len, d_model)
         return self.layer_norm_output(output)
 
 
 class Decoder(nn.Module):
-    """Transformer Decoder"""
-
     def __init__(
         self,
         num_layers: int,
@@ -196,7 +133,7 @@ class Decoder(nn.Module):
         d_model: int,
         vocab_size: int,
         dropout: float = 0.2,
-        dff: int = 2048,  # hidden dimension of the feedforward network
+        dff: int = 2048,
         maximum_position_encoding: int = 50,
     ) -> None:
         super(Decoder, self).__init__()
@@ -230,20 +167,6 @@ class Decoder(nn.Module):
         target_mask: torch.Tensor | None = None,
         cache: list[dict[str, tuple[torch.Tensor, torch.Tensor]]] | None = None,
     ) -> torch.Tensor:
-        """Decode the target tokens
-
-        Args:
-            tgt: target tokens of shape (N, L)
-            memory: encoded source of shape (N, S, d_model)
-            source_mask: optional mask of the source
-            target_mask: optional mask of the target
-            cache: for incremental decoding, an initially empty list that keeps the keys and values of every layer
-                between the calls: `tgt` then only holds the new tokens, which follow the ones of the previous calls
-                and attend to all of them (the source is projected once, at the first call)
-
-        Returns:
-            the decoded features of shape (N, L, d_model)
-        """
         start = 0 if not cache else cache[0]["self"][0].size(2)
         tgt = self.embed(tgt) * math.sqrt(self.d_model)
         output = self.positional_encoding(tgt, start)
@@ -274,7 +197,6 @@ class Decoder(nn.Module):
             normed_output = self.layer_norm_attention(output)
             output = output + self.dropout(self.position_feed_forward[i](normed_output))
 
-        # (batch_size, seq_len, d_model)
         return self.layer_norm_output(output)
 
     def decode_step(
@@ -285,25 +207,9 @@ class Decoder(nn.Module):
         keys: Sequence[torch.Tensor],
         values: Sequence[torch.Tensor],
     ) -> tuple[torch.Tensor, list[torch.Tensor], list[torch.Tensor]]:
-        """Decode one token with key / value buffers of a fixed size (inference), as the loop state of a
-        `torch.while_loop`, which the `torch.export`-based ONNX exporter turns into an ONNX `Loop`
-
-        Args:
-            token: the token to decode, of shape (N, 1)
-            step: its position in the sequence, a scalar tensor
-            source_kv: the transposed keys, of shape (N, num_heads, d_model / num_heads, S), and the values of the
-                source, for each layer (cf. `MultiHeadAttention.project_kv`)
-            keys: the transposed key buffer of each layer, of shape (N, num_heads, d_model / num_heads, L), filled
-                before `step`
-            values: the value buffer of each layer, of shape (N, num_heads, L, d_model / num_heads)
-
-        Returns:
-            the decoded token of shape (N, 1, d_model), and the buffers with its key and value written at `step`
-        """
         idx = step.view(1)
         pe = cast(torch.Tensor, self.positional_encoding.pe)
         output = self.embed(token) * math.sqrt(self.d_model) + pe.index_select(1, idx)
-        # The token attends to itself and to the previous ones
         mask = (torch.arange(values[0].shape[2], device=token.device) <= step).view(1, 1, 1, -1)
         new_keys, new_values = [], []
         for i in range(self.num_layers):

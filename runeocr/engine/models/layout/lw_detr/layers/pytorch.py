@@ -1,7 +1,3 @@
-
-
-
-
 import math
 
 import torch
@@ -22,39 +18,15 @@ __all__ = [
 
 
 def refine_obb_boxes(reference_points: torch.Tensor, deltas: torch.Tensor) -> torch.Tensor:
-    """Refine oriented bounding boxes by applying predicted deltas to reference points.
-    Both reference points and deltas are in the format (cx, cy, w, h, sinθ, cosθ).
-
-    cx' = cx + delta_cx * w
-    cy' = cy + delta_cy * h
-    w' = w * exp(delta_w)
-    h' = h * exp(delta_h)
-    (sinθ', cosθ') = rotation composition of (sinθ, cosθ) with the normalized delta rotation
-
-    Args:
-        reference_points: (..., 6) tensor containing the reference points
-        deltas: (..., 6) tensor containing the predicted deltas
-
-    Returns:
-        refined_boxes: (..., 6) tensor containing the refined bounding boxes
-    """
     reference_points = reference_points.to(deltas.device)
-    # center
     cxcy = deltas[..., :2] * reference_points[..., 2:4] + reference_points[..., :2]
-    # size: clamp deltas to prevent exp() from overflowing during early training.
-    # NOTE: the upper bound must allow the encoder proposals (w = h = 0.05) to reach full-page boxes
-    # in a single refinement step: exp(3.5) * 0.05 ~= 1.66, so boxes up to (and beyond) the full canvas
-    # remain reachable. A tighter bound (e.g. 2.0 -> 0.05 * exp(2) ~= 0.37) silently caps the size of the
-    # encoder proposals and creates an irreducible loss floor for large layout items (tables, pictures).
     wh = torch.clamp(deltas[..., 2:4], min=-5.0, max=3.5).exp() * reference_points[..., 2:4]
-    # rotation (eps avoids division-by-zero NaN creation)
     delta_rot = F.normalize(deltas[..., 4:6], dim=-1, eps=1e-6)
     sin_delta = delta_rot[..., 0:1]
     cos_delta = delta_rot[..., 1:2]
     sin_ref = reference_points[..., 4:5]
     cos_ref = reference_points[..., 5:6]
 
-    # compose rotations
     sin_new = sin_ref * cos_delta + cos_ref * sin_delta
     cos_new = cos_ref * cos_delta - sin_ref * sin_delta
     rot = F.normalize(torch.cat([sin_new, cos_new], dim=-1), dim=-1, eps=1e-6)
@@ -63,16 +35,6 @@ def refine_obb_boxes(reference_points: torch.Tensor, deltas: torch.Tensor) -> to
 
 
 class LWDETRHead(nn.Module):
-    """
-    Simple MLP used as the reference point head in LW-DETR.
-
-    Args:
-        input_dim: number of input features
-        hidden_dim: number of hidden features
-        output_dim: number of output features
-        num_layers: number of layers in the MLP
-    """
-
     def __init__(self, input_dim: int, hidden_dim: int, output_dim: int, num_layers: int):
         super().__init__()
         self.num_layers = num_layers
@@ -86,14 +48,6 @@ class LWDETRHead(nn.Module):
 
 
 class LWDETRMLP(nn.Module):
-    """Simple MLP used in the decoder layers of LW-DETR.
-
-    Args:
-        d_model: number of input and output features
-        ff_dim: number of hidden features
-        dropout_prob: dropout probability
-    """
-
     def __init__(
         self,
         d_model: int,
@@ -112,19 +66,6 @@ class LWDETRMLP(nn.Module):
 
 
 class LWDETRAttention(nn.Module):
-    """This module implements the self-attention mechanism used in LW-DETR.
-    It performs multi-head self-attention on the input hidden states.
-    The group detr technique is used during training to add more supervision by
-    using multiple weight-sharing decoders at once for faster convergence.
-
-    Args:
-        sa_num_heads: number of attention heads for self-attention
-        d_model: number of input and output features
-        dropout_prob: dropout probability for attention weights
-        group_detr: number of weight-sharing decoders to use during training
-        layer_idx: index of the decoder layer (used for group detr)
-    """
-
     def __init__(
         self,
         sa_num_heads: int = 8,
@@ -153,7 +94,6 @@ class LWDETRAttention(nn.Module):
         batch_size, seq_len, _ = hidden_states.shape
 
         if self.training:
-            # Crash prevention: ensure seq_len is perfectly divisible
             assert seq_len % self.group_detr == 0, (
                 f"Seq len {seq_len} must be divisible by group_detr {self.group_detr}"
             )
@@ -163,9 +103,6 @@ class LWDETRAttention(nn.Module):
             hidden_states = hidden_states if position_embeddings is None else hidden_states + position_embeddings
 
         if self.training:
-            # at training, we use group detr technique to
-            # add more supervision by using multiple weight-sharing decoders at once for faster convergence
-            # at inference, we only use one decoder
             hidden_states_original = torch.cat(hidden_states_original.split(seq_len // self.group_detr, dim=1), dim=0)
             hidden_states = torch.cat(hidden_states.split(seq_len // self.group_detr, dim=1), dim=0)
 
@@ -192,11 +129,8 @@ class LWDETRAttention(nn.Module):
 
 
 class MultiScaleDeformableAttention(nn.Module):
-    """This module implements MultiScaleDeformableAttention from Deformable DETR.
-    It performs multi-scale deformable attention on the input feature maps.
-    Borrowed from:
-    https://github.com/huggingface/transformers/blob/main/src/transformers/models/deformable_detr/modeling_deformable_detr.py
-    """
+    # Borrowed from:
+    # https://github.com/huggingface/transformers/blob/main/src/transformers/models/deformable_detr/modeling_deformable_detr.py
 
     def forward(
         self,
@@ -211,10 +145,6 @@ class MultiScaleDeformableAttention(nn.Module):
         sampling_grids = 2 * sampling_locations - 1
         sampling_value_list = []
         for level_id, (height, width) in enumerate(value_spatial_shapes_list):
-            # batch_size, height*width, num_heads, hidden_dim
-            # -> batch_size, height*width, num_heads*hidden_dim
-            # -> batch_size, num_heads*hidden_dim, height*width
-            # -> batch_size*num_heads, hidden_dim, height, width
             value_l_ = (
                 value_list[level_id]
                 .flatten(2)
@@ -222,11 +152,7 @@ class MultiScaleDeformableAttention(nn.Module):
                 .reshape(batch_size * num_heads, hidden_dim, height, width)
                 .contiguous()
             )
-            # batch_size, num_queries, num_heads, num_points, 2
-            # -> batch_size, num_heads, num_queries, num_points, 2
-            # -> batch_size*num_heads, num_queries, num_points, 2
             sampling_grid_l_ = sampling_grids[:, :, :, level_id].transpose(1, 2).flatten(0, 1).contiguous()
-            # batch_size*num_heads, hidden_dim, num_queries, num_points
             sampling_value_l_ = nn.functional.grid_sample(
                 value_l_,
                 sampling_grid_l_,
@@ -235,9 +161,6 @@ class MultiScaleDeformableAttention(nn.Module):
                 align_corners=False,
             )
             sampling_value_list.append(sampling_value_l_)
-        # (batch_size, num_queries, num_heads, num_levels, num_points)
-        # -> (batch_size, num_heads, num_queries, num_levels, num_points)
-        # -> (batch_size, num_heads, 1, num_queries, num_levels*num_points)
         attention_weights = attention_weights.transpose(1, 2).reshape(
             batch_size * num_heads, 1, num_queries, num_levels * num_points
         )
@@ -250,15 +173,6 @@ class MultiScaleDeformableAttention(nn.Module):
 
 
 class LWDETRMultiscaleDeformableAttention(nn.Module):
-    """
-    Multiscale deformable attention as proposed in Deformable DETR.
-
-    Args:
-        d_model: number of input and output features
-        ca_num_heads: number of attention heads for cross-attention
-        dec_n_points: number of sampling points for each attention head
-    """
-
     def __init__(
         self,
         d_model: int = 256,
@@ -288,7 +202,6 @@ class LWDETRMultiscaleDeformableAttention(nn.Module):
         reference_points=None,
         spatial_shapes_list=None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        # add position embeddings to the hidden states before projecting to queries and keys
         if position_embeddings is not None:
             hidden_states = hidden_states + position_embeddings
 
@@ -297,7 +210,6 @@ class LWDETRMultiscaleDeformableAttention(nn.Module):
 
         value = self.value_proj(encoder_hidden_states)
         if attention_mask is not None:
-            # attention_mask contains True on valid positions -> zero-out the padded (invalid) values
             value = value.masked_fill(~attention_mask[..., None], float(0))
         value = value.view(batch_size, sequence_length, self.n_heads, self.d_model // self.n_heads)
         sampling_offsets = self.sampling_offsets(hidden_states).view(
@@ -309,7 +221,6 @@ class LWDETRMultiscaleDeformableAttention(nn.Module):
         attention_weights = F.softmax(attention_weights, -1).view(
             batch_size, num_queries, self.n_heads, self.n_levels, self.n_points
         )
-        # batch_size, num_queries, n_heads, n_levels, n_points, 2
         num_coordinates = reference_points.shape[-1]
 
         if num_coordinates == 4:
@@ -318,20 +229,18 @@ class LWDETRMultiscaleDeformableAttention(nn.Module):
                 + sampling_offsets / self.n_points * reference_points[:, :, None, :, None, 2:] * 0.5
             )
         elif num_coordinates == 6:
-            ref = reference_points[:, :, None, :, None, :]  # (..., 6)
+            ref = reference_points[:, :, None, :, None, :]
 
-            center = ref[..., :2]  # (cx, cy)
-            wh = ref[..., 2:4]  # (w, h)
-            sin = ref[..., 4:5]  # sinθ
-            cos = ref[..., 5:6]  # cosθ
+            center = ref[..., :2]
+            wh = ref[..., 2:4]
+            sin = ref[..., 4:5]
+            cos = ref[..., 5:6]
 
-            # normalize offsets
             offsets = sampling_offsets / self.n_points * wh * 0.5
 
             dx = offsets[..., 0:1]
             dy = offsets[..., 1:2]
 
-            # rotate offsets
             dx_rot = dx * cos - dy * sin
             dy_rot = dx * sin + dy * cos
 
@@ -354,20 +263,6 @@ class LWDETRMultiscaleDeformableAttention(nn.Module):
 
 
 class LWDETRDecoderLayer(nn.Module):
-    """This module implements a single decoder layer of LW-DETR,
-    which consists of self-attention, cross-attention and an MLP.
-
-    Args:
-        d_model: number of input and output features
-        ff_dim: number of hidden features in the MLP
-        dropout_prob: dropout probability for the attention and MLP layers
-        ca_num_heads: number of attention heads for cross-attention
-        dec_n_points: number of sampling points for each attention head in cross-attention
-        sa_num_heads: number of attention heads for self-attention
-        group_detr: number of weight-sharing decoders to use during training for the group detr technique
-        layer_idx: index of the decoder layer (used for group detr)
-    """
-
     def __init__(
         self,
         d_model: int = 256,
@@ -382,7 +277,6 @@ class LWDETRDecoderLayer(nn.Module):
         super().__init__()
         self.dropout = dropout_prob
 
-        # self-attention
         self.self_attn = LWDETRAttention(
             sa_num_heads=sa_num_heads,
             d_model=d_model,
@@ -392,7 +286,6 @@ class LWDETRDecoderLayer(nn.Module):
         )
         self.self_attn_layer_norm = nn.LayerNorm(d_model)
 
-        # cross-attention
         self.cross_attn = LWDETRMultiscaleDeformableAttention(
             d_model=d_model,
             ca_num_heads=ca_num_heads,
@@ -400,7 +293,6 @@ class LWDETRDecoderLayer(nn.Module):
         )
         self.cross_attn_layer_norm = nn.LayerNorm(d_model)
 
-        # mlp
         self.mlp = LWDETRMLP(d_model, ff_dim, dropout_prob)
         self.layer_norm = nn.LayerNorm(d_model)
 
@@ -442,19 +334,6 @@ class LWDETRDecoderLayer(nn.Module):
 # function to generate sine positional embedding for 4d coordinates
 # Borrowed from: https://github.com/Atten4Vis/LW-DETR/blob/main/models/transformer.py
 def gen_sine_position_embeddings(pos_tensor: torch.Tensor, hidden_size: int = 256) -> torch.Tensor:
-    """
-    This function computes position embeddings using sine and cosine functions from the input positional tensor,
-    which has a shape of (batch_size, num_queries, 4).
-    The last dimension of `pos_tensor` represents the following coordinates:
-    - 0: x-coord
-    - 1: y-coord
-    - 2: width
-    - 3: height
-
-    The output shape is (batch_size, num_queries, 512),
-    where final dim (hidden_size*2 = 512) is the total embedding dimension
-    achieved by concatenating the sine and cosine values for each coordinate.
-    """
     scale = 2 * math.pi
     dim = hidden_size // 2
     dim_t = torch.arange(dim, dtype=torch.float32, device=pos_tensor.device)
@@ -481,21 +360,6 @@ def gen_sine_position_embeddings(pos_tensor: torch.Tensor, hidden_size: int = 25
 
 
 class LWDETRDecoder(nn.Module):
-    """This module implements the decoder of LW-DETR,
-    which consists of multiple decoder layers and a reference point head.
-
-    Args:
-        num_layers: number of decoder layers
-        d_model: number of input and output features for each decoder layer
-        sa_num_heads: number of attention heads for self-attention in each decoder layer
-        ca_num_heads: number of attention heads for cross-attention in each decoder layer
-        ff_dim: number of hidden features in the MLP of each decoder layer
-        dec_n_points: number of sampling points for each attention head in cross-attention of each decoder layer
-        group_detr: number of weight-sharing decoders to use during training for the group detr technique
-        dropout_prob: dropout probability for the attention and MLP layers in each decoder layer
-        bbox_embed: module to predict bounding box deltas for iterative refinement of reference points
-    """
-
     def __init__(
         self,
         num_layers: int = 3,
@@ -539,20 +403,6 @@ class LWDETRDecoder(nn.Module):
         reference_points: torch.Tensor,
         num_levels: int,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """This function computes the reference point inputs and positional embeddings for the decoder layers.
-
-        Args:
-            reference_points: (batch_size, num_queries, 6)
-                tensor containing the current reference points in the format (cx, cy, w, h, sinθ, cosθ)
-            num_levels: number of feature levels used in the decoder (1 for LW-DETR small and medium)
-
-        Returns:
-            reference_points_inputs: (batch_size, num_queries, num_levels, 6)
-                tensor containing the reference point inputs for the decoder layers
-            query_pos: (batch_size, num_queries, d_model)
-                tensor containing the positional embeddings for the decoder layers,
-                which are computed from the reference points using sine and cosine functions and a linear projection
-        """
         ref_xywh = reference_points[..., :4]
         angle = reference_points[..., 4:6]
 
@@ -560,12 +410,8 @@ class LWDETRDecoder(nn.Module):
         angle_expanded = angle[:, :, None].expand(-1, -1, num_levels, -1)
 
         reference_points_inputs = torch.cat([spatial_inputs, angle_expanded], dim=-1)
-        # generate sine positional embeddings from the reference points and
-        # project them to get the final query positional embeddings
         query_sine_embed = gen_sine_position_embeddings(ref_xywh, self.d_model)
         base_query_pos = self.ref_point_head(query_sine_embed)
-        # Angle embedding: use the same sine/cosine encoding scheme as for the spatial coordinates,
-        # but with a separate linear projection.
         sin_t = angle[..., 0:1]
         cos_t = angle[..., 1:2]
         angle_feat = torch.cat(
@@ -578,7 +424,6 @@ class LWDETRDecoder(nn.Module):
             dim=-1,
         )
         angle_emb = self.angle_proj(angle_feat)
-        # Combine
         query_pos = base_query_pos + angle_emb
         return reference_points_inputs, query_pos
 
@@ -590,21 +435,8 @@ class LWDETRDecoder(nn.Module):
         encoder_hidden_states: torch.Tensor,
         encoder_attention_mask: torch.Tensor | None = None,
     ):
-        """Forward pass of the decoder with iterative (per-layer) box refinement.
-
-        Returns:
-            last_hidden_state: (B, Q, d_model) normalized hidden states of the last decoder layer
-            intermediate: (num_layers, B, Q, d_model) normalized hidden states of every decoder layer
-            intermediate_reference_points: (num_layers, B, Q, 6) the reference points used as INPUT to each
-                decoder layer. Box predictions for layer i must be computed as
-                `refine_obb_boxes(intermediate_reference_points[i], bbox_embed(intermediate[i]))`.
-                Following LW-DETR, the refined reference points are detached before being fed to the next
-                layer, while the undetached versions are kept in the returned stack so that gradients can
-                flow one extra refinement step when computing the auxiliary losses.
-        """
         intermediate: list[torch.Tensor] = []
 
-        # reference points fed to each decoder layer (input of layer i at index i)
         intermediate_reference_points: list[torch.Tensor] = [reference_points]
 
         if inputs_embeds is not None:
@@ -630,15 +462,12 @@ class LWDETRDecoder(nn.Module):
             hidden_states_norm = self.layernorm(hidden_states)
             intermediate.append(hidden_states_norm)
 
-            # iterative refinement
             if self.bbox_embed is not None and lid < len(self.layers) - 1:
                 delta = self.bbox_embed(hidden_states_norm)
                 new_reference_points = refine_obb_boxes(reference_points, delta)
 
-                # keep the undetached version for the auxiliary losses ("look forward" supervision)
                 intermediate_reference_points.append(new_reference_points)
 
-                # the next layer consumes detached reference points
                 reference_points = new_reference_points.detach()
                 reference_points_inputs, query_pos = self.get_reference(
                     reference_points,
@@ -654,17 +483,6 @@ class LWDETRDecoder(nn.Module):
 
 
 class MultiScaleProjector(nn.Module):
-    """
-    This module implements MultiScaleProjector in :paper:`lwdetr`.
-    It creates pyramid features built on top of the input feature map.
-    This is modified from the original MultiScaleProjector to use only the levels used in LW-DETR small and medium.
-
-    Args:
-        in_channels (list[int]): list of input channels for each level of the input feature maps.
-        out_channels (int): number of channels in the output feature maps.
-        num_blocks (int): number of blocks in the C2fBottleneck.
-    """
-
     def __init__(self, in_channels: list[int], out_channels: int, num_blocks: int = 3):
         super().__init__()
 
@@ -698,14 +516,6 @@ class MultiScaleProjector(nn.Module):
 
 
 class C2fBottleneck(nn.Module):
-    """Faster implementation of CSP bottleneck with 2 convolutions and 1 residual connection.
-
-    Args:
-        input_dim: number of input channels
-        out_channels: number of output channels
-        num_blocks: number of bottleneck blocks
-    """
-
     def __init__(self, input_dim: int, out_channels: int, num_blocks: int):
         super().__init__()
 

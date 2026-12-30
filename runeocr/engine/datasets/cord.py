@@ -1,7 +1,3 @@
-
-
-
-
 import json
 import os
 from pathlib import Path
@@ -17,25 +13,6 @@ __all__ = ["CORD"]
 
 
 class CORD(VisionDataset):
-    """CORD dataset from `"CORD: A Consolidated Receipt Dataset forPost-OCR Parsing"
-    <https://openreview.net/pdf?id=SJl3z659UH>`_.
-
-    .. image:: weights://
-        :align: center
-
-    >>> from runeocr.engine.datasets import CORD
-    >>> train_set = CORD(train=True, download=True)
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        train: whether the subset should be the training one
-        use_polygons: whether polygons should be considered as rotated bounding box (instead of straight ones)
-        recognition_task: whether the dataset should be used for recognition task
-        detection_task: whether the dataset should be used for detection task
-        **kwargs: keyword arguments from `VisionDataset`.
-    """
-
     TRAIN = (
         "weights://",
         "45f9dc77f126490f3e52d7cb4f70ef3c57e649ea86d19d862a2757c9c455d7f8",
@@ -71,7 +48,6 @@ class CORD(VisionDataset):
                 + "To get the whole dataset with boxes and labels leave both parameters to False."
             )
 
-        # list images
         tmp_root = os.path.join(self.root, "image")
         self.data: list[tuple[str | np.ndarray, str | dict[str, Any] | np.ndarray]] = []
         self.train = train
@@ -79,7 +55,6 @@ class CORD(VisionDataset):
         for img_path in tqdm(
             iterable=os.listdir(tmp_root), desc="Preparing and Loading CORD", total=len(os.listdir(tmp_root))
         ):
-            # File existence check
             if not os.path.exists(os.path.join(tmp_root, img_path)):
                 raise FileNotFoundError(f"unable to locate {os.path.join(tmp_root, img_path)}")
 
@@ -94,7 +69,6 @@ class CORD(VisionDataset):
                             y = word["quad"]["y1"], word["quad"]["y2"], word["quad"]["y3"], word["quad"]["y4"]
                             box: list[float] | np.ndarray
                             if use_polygons:
-                                # (x, y) coordinates of top left, top right, bottom right, bottom left corners
                                 box = np.array(
                                     [
                                         [x[0], y[0]],
@@ -105,7 +79,6 @@ class CORD(VisionDataset):
                                     dtype=np_dtype,
                                 )
                             else:
-                                # Reduce 8 coords to 4 -> xmin, ymin, xmax, ymax
                                 box = [min(x), min(y), max(x), max(y)]
                             _targets.append((word["text"], box))
 

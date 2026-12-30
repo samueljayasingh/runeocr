@@ -1,7 +1,3 @@
-
-
-
-
 from collections.abc import Sequence
 
 import numpy as np
@@ -19,22 +15,11 @@ class _FormulaNet:
     max_length: int
 
     def build_target(self, gts: list[str]) -> tuple[np.ndarray, list[int]]:
-        r"""Encode LaTeX labels into token sequences `[SOS, tokens..., EOS, PAD...]`
-
-        The labels are tokenized first (cf. :func:`runeocr.engine.datasets.normalize_latex`), so they can be given either raw
-        (e.g. `\frac{a}{b}`) or normalized (e.g. `\frac { a } { b }`).
-
-        Args:
-            gts: list of ground-truth LaTeX labels
-
-        Returns:
-            the encoded sequences, of shape (N, L), and the number of tokens of each label
-        """
         normalized = [normalize_latex(gt) for gt in gts]
         encoded = encode_sequences(
             sequences=normalized,
             vocab=self.vocab,
-            target_size=self.max_length + 2,  # SOS + tokens + EOS
+            target_size=self.max_length + 2,
             eos=len(self.vocab),
             sos=len(self.vocab) + 1,
             pad=len(self.vocab) + 2,
@@ -45,14 +30,6 @@ class _FormulaNet:
 
 
 class _FormulaNetPostProcessor(NestedObject):
-    """Turns the token scores of a formula recognition model into LaTeX strings
-
-    Args:
-        vocab: the list of LaTeX tokens of the model
-        confidence_aggregation: aggregation method of the token probabilities into the formula confidence:
-            "mean", "min", "max", "median", "geometric_mean", "harmonic_mean" or a callable
-    """
-
     def __init__(
         self,
         vocab: Sequence[str],

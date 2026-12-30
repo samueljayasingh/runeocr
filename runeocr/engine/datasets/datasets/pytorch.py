@@ -1,7 +1,3 @@
-
-
-
-
 import os
 from copy import deepcopy
 from typing import Any
@@ -18,12 +14,9 @@ __all__ = ["AbstractDataset", "VisionDataset"]
 
 
 class AbstractDataset(_AbstractDataset):
-    """Abstract class for all datasets"""
-
     def _read_sample(self, index: int) -> tuple[torch.Tensor, Any]:
         img_name, target = self.data[index]
 
-        # Check target
         if isinstance(target, dict):
             assert "boxes" in target, "Target should contain 'boxes' key"
             assert "labels" in target, "Target should contain 'labels' key"
@@ -38,7 +31,6 @@ class AbstractDataset(_AbstractDataset):
                 "Target should be a string or a numpy array"
             )
 
-        # Read image
         img = (
             tensor_from_numpy(img_name, dtype=torch.float32)
             if isinstance(img_name, np.ndarray)

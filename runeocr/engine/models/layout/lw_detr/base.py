@@ -1,7 +1,3 @@
-
-
-
-
 from typing import Any
 
 import cv2
@@ -14,16 +10,6 @@ __all__ = ["_LWDETR", "LWDETRPostProcessor"]
 
 
 class LWDETRPostProcessor:
-    """Implements a post processor for LW-DETR model
-
-    Args:
-        num_classes: number of classes
-        score_thresh: confidence threshold for filtering predictions
-        iou_thresh: IoU threshold for NMS
-        topk: number of top predictions to keep before NMS
-        assume_straight_pages: whether the pages are assumed to be straight (i.e., no rotation)
-    """
-
     def __init__(
         self,
         num_classes: int,
@@ -39,15 +25,6 @@ class LWDETRPostProcessor:
         self.assume_straight_pages = assume_straight_pages
 
     def _decode_boxes(self, boxes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Decode the predicted boxes from OBB format to polygon format
-
-        Args:
-            boxes: array of predicted boxes in OBB format (N, 6) (cx, cy, w, h, sin(theta), cos(theta))
-
-        Returns:
-            tuple of (polys, angles) where polys is an array of decoded polygons (N, 4, 2)
-                and angles is an array of angles in radians (N,)
-        """
         cx, cy, w, h = boxes[:, 0], boxes[:, 1], boxes[:, 2], boxes[:, 3]
         sin, cos = boxes[:, 4], boxes[:, 5]
 
@@ -63,15 +40,6 @@ class LWDETRPostProcessor:
         return np.asarray(polys, dtype=np.float32), angles
 
     def _iou(self, poly1: np.ndarray, poly2: np.ndarray) -> float:
-        """Compute the IoU between two polygons
-
-        Args:
-            poly1: first polygon (4, 2)
-            poly2: second polygon (4, 2)
-
-        Returns:
-            IoU between the two polygons
-        """
         inter = cv2.intersectConvexConvex(
             poly1.astype(np.float32),
             poly2.astype(np.float32),
@@ -86,23 +54,11 @@ class LWDETRPostProcessor:
         return inter / (area1 + area2 - inter + 1e-6)
 
     def _nms(self, polys: np.ndarray, scores: np.ndarray, labels: np.ndarray) -> list[int]:
-        """
-        Class-wise greedy NMS for rotated polygons.
-
-        Args:
-            polys: (N, 4, 2)
-            scores: (N,)
-            labels: (N,)
-
-        Returns:
-            indices kept after NMS (global indices)
-        """
         if len(polys) == 0:
             return []
 
         keep: list[int] = []
 
-        # Process each class independently
         for cls in np.unique(labels):
             cls_idxs = np.where(labels == cls)[0]
             if len(cls_idxs) == 0:
@@ -111,7 +67,6 @@ class LWDETRPostProcessor:
             cls_scores = scores[cls_idxs]
             cls_polys = polys[cls_idxs]
 
-            # sort by confidence
             order = np.argsort(cls_scores)[::-1]
             cls_idxs = cls_idxs[order]
             cls_polys = cls_polys[order]
@@ -125,7 +80,6 @@ class LWDETRPostProcessor:
 
                 keep.append(cls_idxs[i])
 
-                # compare current box with the rest
                 for j in range(i + 1, len(cls_idxs)):
                     if suppressed[j]:
                         continue
@@ -142,12 +96,9 @@ class LWDETRPostProcessor:
         results: list[tuple[list[int], np.ndarray, list[float]]] = []
 
         for b in range(boxes.shape[0]):
-            # Sigmoid scores (the model is trained with a sigmoid-based (IA-BCE) loss without
-            # a background class)
-            prob = 1.0 / (1.0 + np.exp(-logits[b]))  # (num_queries, num_classes)
+            prob = 1.0 / (1.0 + np.exp(-logits[b]))
             num_classes = prob.shape[-1]
 
-            # Keep only the topk (query, class) pairs before NMS
             flat_prob = prob.reshape(-1)
             topk = min(self.topk, flat_prob.size) if self.topk is not None else flat_prob.size
             topk_idxs = np.argsort(flat_prob)[::-1][:topk]
@@ -208,35 +159,17 @@ class LWDETRPostProcessor:
 
 
 class _LWDETR(BaseModel):
-    """LW-DETR as described in `"LW-DETR: A Transformer Replacement to YOLO for Real-Time Detection"
-    <https://arxiv.org/pdf/2406.03459v1>`_.
-    """
-
     def build_target(
         self,
         target: list[dict[str, np.ndarray]],
         class_names: list[str],
     ) -> list[dict[str, Any]]:
-        """Build the target for LW-DETR training
-
-        Args:
-            target: list of dictionaries where each dictionary corresponds to a sample and has keys corresponding
-                to class names and values corresponding to lists of boxes in either polygon format (4, 2)
-                or bounding box format (4,) (xmin, ymin, xmax, ymax)
-            class_names: list of class names
-
-        Returns:
-            list of dictionaries with keys "boxes" and "labels" where "boxes" is an array of shape (num_boxes, 6)
-                containing the box parameters in OBB format (cx, cy, w, h, sin(theta), cos(theta))
-                and "labels" is an array of shape (num_boxes,) containing the class labels
-        """
         targets = []
         class_to_id = {name: i for i, name in enumerate(class_names)}
 
         def _quad_to_obb(poly: np.ndarray):
             poly = np.asarray(poly, dtype=np.float32)
 
-            # Center point is simply the average of the relative vertices
             cx, cy = np.mean(poly, axis=0)
 
             edges = np.stack([
@@ -252,11 +185,9 @@ class _LWDETR(BaseModel):
 
             theta = np.arctan2(dy, dx)
 
-            # Width and height remain cleanly in relative coordinate space [0, 1]
             w = np.mean([lengths[i], lengths[(i + 2) % 4]])
             h = np.mean([lengths[(i + 1) % 4], lengths[(i + 3) % 4]])
 
-            # Enforce strict unit-length normal vectors for rotation
             sin_t = np.sin(theta)
             cos_t = np.cos(theta)
             norm = np.sqrt(sin_t**2 + cos_t**2) + 1e-8
@@ -293,7 +224,6 @@ class _LWDETR(BaseModel):
                     poly = to_quad(box)
                     obb = _quad_to_obb(poly)
 
-                    # filter out degenerate boxes
                     if obb[2] <= 1e-5 or obb[3] <= 1e-5:
                         continue
 

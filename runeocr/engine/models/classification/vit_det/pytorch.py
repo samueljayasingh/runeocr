@@ -1,7 +1,3 @@
-
-
-
-
 import math
 from copy import deepcopy
 from functools import partial
@@ -38,21 +34,13 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class ClassifierHead(nn.Module):
-    """Classifier head for Vision Detection Transformer
-
-    Args:
-        in_channels: number of input channels
-        num_classes: number of output classes
-    """
-
     def __init__(self, in_channels: int, num_classes: int):
         super().__init__()
         self.norm = nn.LayerNorm(in_channels)
         self.fc = nn.Linear(in_channels, num_classes)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # (B, C, H, W)
-        x = x.flatten(2).mean(dim=-1)  # global average pooling (B, C)
+        x = x.flatten(2).mean(dim=-1)
         x = self.norm(x)
         return self.fc(x)
 
@@ -63,14 +51,6 @@ class TakeLastFeature(nn.Module):
 
 
 class ViTInput(nn.Module):
-    """ViT input module, which includes the patch embedding and positional embedding
-
-    Args:
-        patch_embed: the patch embedding module
-        pos_embed: the positional embedding module
-        has_cls_token: whether the input includes a cls token
-    """
-
     def __init__(self, patch_embed: PatchEmbed, pos_embed: torch.Tensor, has_cls_token: bool = True):
         super().__init__()
         self.patch_embed = patch_embed
@@ -102,8 +82,6 @@ class ViTInput(nn.Module):
 
 
 class ViTTokenize(nn.Module):
-    """ViT tokenize module, which reshapes the input feature map into a sequence of tokens"""
-
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, tuple[int, int, int, int, int, int]]:
         B, H, W, C = x.shape
         h, w = H // 4, W // 4
@@ -112,13 +90,6 @@ class ViTTokenize(nn.Module):
 
 
 class ViTStage(nn.Module):
-    """ "ViT stage module, which includes a list of transformer blocks and outputs the features of the specified blocks
-
-    Args:
-        blocks: a list of transformer blocks
-        out_features_mask: a list of booleans indicating which blocks' features to output
-    """
-
     def __init__(self, blocks: list[WindowedCAETransformerBlock], out_features_mask: list[bool]):
         super().__init__()
         self.blocks = nn.ModuleList(blocks)
@@ -141,25 +112,6 @@ class ViTStage(nn.Module):
 
 
 class VisionDetectionTransformer(nn.Sequential):
-    """VisionDetectionTransformer architecture as described in
-    `"Exploring Plain Vision Transformer Backbones for Object Detection",
-    <https://arxiv.org/abs/2203.16527>`_.
-
-    Args:
-        d_model: dimension of the transformer layers
-        num_layers: number of transformer layers
-        num_heads: number of attention heads
-        ffd_ratio: multiplier for the hidden dimension of the feedforward layer
-        patch_size: size of the patches
-        input_shape: size of the input image
-        dropout: dropout rate
-        window_block_indexes: list of block indices that use window attention
-        out_feature_indexes: list of block indices whose features are output
-        num_classes: number of output classes
-        include_top: whether the classifier head should be instantiated
-        cfg: additional configuration dictionary
-    """
-
     def __init__(
         self,
         d_model: int,
@@ -175,7 +127,6 @@ class VisionDetectionTransformer(nn.Sequential):
         include_top: bool = True,
         cfg: dict[str, Any] | None = None,
     ) -> None:
-
         in_chans = input_shape[0]
 
         patch_embed = PatchEmbed(
@@ -185,15 +136,12 @@ class VisionDetectionTransformer(nn.Sequential):
             embed_dim=d_model,
         )
 
-        # Initialize absolute positional embedding with pretrain image size.
         num_patches = (input_shape[1] // patch_size[0]) * (input_shape[2] // patch_size[1])
         pos_embed = nn.Parameter(torch.zeros(1, (num_patches + 1), d_model))
         nn.init.trunc_normal_(pos_embed, std=0.02)
 
-        # stochastic depth decay rule
         dpr = [x.item() for x in torch.linspace(0, dropout, num_layers)]
 
-        # blocks
         blocks = [
             WindowedCAETransformerBlock(
                 dim=d_model,
@@ -208,7 +156,6 @@ class VisionDetectionTransformer(nn.Sequential):
             for i in range(num_layers)
         ]
 
-        # normalize feature indices
         out_feature_indexes = [i if i >= 0 else i + num_layers for i in out_feature_indexes]
         out_mask = [i in out_feature_indexes for i in range(num_layers)]
 
@@ -244,12 +191,6 @@ class VisionDetectionTransformer(nn.Sequential):
                 nn.init.constant_(m.gamma_2, 0.1)
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
 
@@ -269,12 +210,8 @@ def _vit_det(
     _cfg["classes"] = kwargs["classes"]
     kwargs.pop("classes")
 
-    # Build the model
     model = VisionDetectionTransformer(cfg=_cfg, **kwargs)
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if kwargs["num_classes"] != len(default_cfgs[arch]["classes"]) else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -282,25 +219,6 @@ def _vit_det(
 
 
 def vit_det_s(pretrained: bool = False, **kwargs: Any) -> VisionDetectionTransformer:
-    """VisionDetectionTransformer-S architecture
-    `"Exploring Plain Vision Transformer Backbones for Object Detection",
-    <https://arxiv.org/abs/2203.16527>`_.
-
-    NOTE: Modified for LW-DETR
-
-    >>> import torch
-    >>> from runeocr.engine.models import vit_det_s
-    >>> model = vit_det_s(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 32, 32), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the VisionDetectionTransformer architecture
-
-    Returns:
-        A feature extractor model
-    """
     return _vit_det(
         "vit_det_s",
         pretrained,
@@ -314,25 +232,6 @@ def vit_det_s(pretrained: bool = False, **kwargs: Any) -> VisionDetectionTransfo
 
 
 def vit_det_m(pretrained: bool = False, **kwargs: Any) -> VisionDetectionTransformer:
-    """VisionDetectionTransformer-B architecture as described in
-    `"Exploring Plain Vision Transformer Backbones for Object Detection",
-    <https://arxiv.org/abs/2203.16527>`_.
-
-    NOTE: Modified for LW-DETR
-
-    >>> import torch
-    >>> from runeocr.engine.models import vit_det_m
-    >>> model = vit_det_m(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 32, 32), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the VisionTransformer architecture
-
-    Returns:
-        A feature extractor model
-    """
     return _vit_det(
         "vit_det_m",
         pretrained,

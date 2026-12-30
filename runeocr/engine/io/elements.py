@@ -1,7 +1,3 @@
-
-
-
-
 from collections.abc import Callable
 from functools import cmp_to_key
 from typing import Any
@@ -15,7 +11,7 @@ from runeocr.engine.utils.geometry import resolve_enclosing_bbox, resolve_enclos
 from runeocr.engine.utils.reconstitution import synthesize_kie_page, synthesize_page
 from runeocr.engine.utils.repr import NestedObject
 
-try:  # optional dependency for visualization
+try:
     from runeocr.engine.utils.visualization import visualize_kie_page, visualize_page
 except ModuleNotFoundError:  # pragma: no cover
     pass
@@ -39,13 +35,9 @@ __all__ = [
 
 
 def _empty_page_image(page: np.ndarray | None) -> np.ndarray:
-    """Return the given page image, or an empty placeholder when the page was restored from an export."""
     return page if page is not None else np.zeros((0, 0, 3), dtype=np.uint8)
 
 
-# A page image, or a zero-argument callable decoding it on demand. Predictions made on a lazy page source
-# (cf. `runeocr.engine.io.PageSource`) only keep a reference to their page, so that their memory footprint does not grow
-# with the image of every page of a long document.
 PageImage = np.ndarray | Callable[[], np.ndarray]
 
 
@@ -54,7 +46,6 @@ def _get_page_image(self: Any) -> np.ndarray:
     if "_page" in state:
         image = state["_page"]
     elif "page" in state:
-        # Pages pickled by a previous release store their image under `page` (a plain instance attribute back then)
         image = state["page"]
     else:
         raise AttributeError(f"'{type(self).__name__}' object has no attribute 'page'")
@@ -62,7 +53,6 @@ def _get_page_image(self: Any) -> np.ndarray:
 
 
 def _set_page_image(self: Any, image: PageImage) -> None:
-    # Drop the legacy entry of a page unpickled from a previous release, so that it cannot shadow the new image
     self.__dict__.pop("page", None)
     self._page = image
 
@@ -75,8 +65,6 @@ _page_image_property = property(
 
 
 def _reading_order(a: "TableCell", b: "TableCell") -> int:
-    """Compare 2 table cells in reading order: cells overlapping by half their height are on the same line and read
-    left to right, the other ones top to bottom."""
     (ax0, ay0), (ax1, ay1) = (pts := np.asarray(a.geometry).reshape(-1, 2)).min(axis=0), pts.max(axis=0)
     (bx0, by0), (bx1, by1) = (pts := np.asarray(b.geometry).reshape(-1, 2)).min(axis=0), pts.max(axis=0)
     overlap = min(ay1, by1) - max(ay0, by0)
@@ -88,8 +76,6 @@ def _reading_order(a: "TableCell", b: "TableCell") -> int:
 
 
 class Element(NestedObject):
-    """Implements an abstract document element with exporting and text rendering capabilities"""
-
     _children_names: list[str] = []
     _exported_keys: list[str] = []
 
@@ -101,7 +87,6 @@ class Element(NestedObject):
                 raise KeyError(f"{self.__class__.__name__} object does not have any attribute named '{k}'")
 
     def export(self) -> dict[str, Any]:
-        """Exports the object into a nested dict format"""
         export_dict = {k: to_json_safe(getattr(self, k)) for k in self._exported_keys}
         for children_name in self._children_names:
             if children_name in ["predictions"]:
@@ -122,17 +107,6 @@ class Element(NestedObject):
 
 
 class Word(Element):
-    """Implements a word element
-
-    Args:
-        value: the text string of the word
-        confidence: the confidence associated with the text prediction
-        geometry: bounding box of the word in format ((xmin, ymin), (xmax, ymax)) where coordinates are relative to
-            the page's size
-        objectness_score: the objectness score of the detection
-        crop_orientation: the general orientation of the crop in degrees and its confidence
-    """
-
     _exported_keys: list[str] = ["value", "confidence", "geometry", "objectness_score", "crop_orientation"]
     _children_names: list[str] = []
 
@@ -152,7 +126,6 @@ class Word(Element):
         self.crop_orientation = crop_orientation
 
     def render(self) -> str:
-        """Renders the full text of the element"""
         return self.value
 
     def extra_repr(self) -> str:
@@ -165,15 +138,6 @@ class Word(Element):
 
 
 class Artefact(Element):
-    """Implements a non-textual element
-
-    Args:
-        artefact_type: the type of artefact
-        confidence: the confidence of the type prediction
-        geometry: bounding box of the word in format ((xmin, ymin), (xmax, ymax)) where coordinates are relative to
-            the page's size.
-    """
-
     _exported_keys: list[str] = ["geometry", "type", "confidence"]
     _children_names: list[str] = []
 
@@ -184,7 +148,6 @@ class Artefact(Element):
         self.confidence = confidence
 
     def render(self) -> str:
-        """Renders the region as a tag"""
         return f"<[{self.type.upper()}]>"
 
     def extra_repr(self) -> str:
@@ -196,15 +159,6 @@ class Artefact(Element):
 
 
 class LayoutElement(Element):
-    """Implements a layout region predicted by a layout detection model
-
-    Args:
-        layout_type: the predicted region class (e.g. 'Title', 'Text', 'Table', 'Page-header')
-        confidence: the confidence of the region prediction
-        geometry: bounding box of the word in format ((xmin, ymin), (xmax, ymax)) where coordinates are relative to
-            the page's size
-    """
-
     _exported_keys: list[str] = ["geometry", "type", "confidence"]
     _children_names: list[str] = []
 
@@ -215,7 +169,6 @@ class LayoutElement(Element):
         self.confidence = confidence
 
     def render(self) -> str:
-        """Renders the region as a tag"""
         return f"<[{self.type.upper()}]>"
 
     def extra_repr(self) -> str:
@@ -228,21 +181,6 @@ class LayoutElement(Element):
 
 
 class TableCell(Element):
-    """Implements a single cell of a recognized table
-
-    Args:
-        value: the text content of the cell (words assigned to the cell, joined together)
-        confidence: the mean recognition confidence of the words assigned to the cell (its `objectness_score` if
-            no word is assigned to it)
-        geometry: bounding box of the cell in format ((xmin, ymin), (xmax, ymax)) or a (4, 2) polygon,
-            with coordinates relative to the page's size
-        row_start: index of the first row spanned by the cell (0-indexed)
-        row_end: index of the last row spanned by the cell (0-indexed, inclusive)
-        col_start: index of the first column spanned by the cell (0-indexed)
-        col_end: index of the last column spanned by the cell (0-indexed, inclusive)
-        objectness_score: the score of the cell predicted by the table structure model, None if unknown
-    """
-
     _exported_keys: list[str] = [
         "geometry",
         "value",
@@ -278,16 +216,13 @@ class TableCell(Element):
 
     @property
     def row_span(self) -> int:
-        """Number of rows spanned by the cell"""
         return self.row_end - self.row_start + 1
 
     @property
     def col_span(self) -> int:
-        """Number of columns spanned by the cell"""
         return self.col_end - self.col_start + 1
 
     def render(self) -> str:
-        """Renders the cell text"""
         return self.value
 
     def extra_repr(self) -> str:
@@ -295,26 +230,11 @@ class TableCell(Element):
 
     @classmethod
     def from_dict(cls, save_dict: dict[str, Any], **kwargs):
-        # `objectness_score` is missing from the exports of earlier versions
         kwargs = {k: save_dict[k] for k in cls._exported_keys if k != "objectness_score"}
         return cls(**kwargs, objectness_score=save_dict.get("objectness_score"))
 
 
 class Table(Element):
-    """Implements a table recognized on a page as a grid of cells
-
-    The recognized text of the words falling inside the table is regrouped here and removed from the
-    regular `blocks` output of the page, so it is not duplicated. The structured content can be loaded
-    directly into pandas, e.g. `pd.DataFrame(table.to_grid())`.
-
-    Args:
-        cells: list of `TableCell` objects composing the table
-        num_rows: number of rows of the table
-        num_cols: number of columns of the table
-        geometry: bounding box enclosing the whole table, with coordinates relative to the page's size
-        confidence: the confidence of the table structure prediction (mean of the `objectness_score` of its cells)
-    """
-
     _exported_keys: list[str] = ["geometry", "num_rows", "num_cols", "confidence"]
     _children_names: list[str] = ["cells"]
     cells: list[TableCell] = []
@@ -334,16 +254,6 @@ class Table(Element):
         self.confidence = confidence
 
     def to_grid(self) -> list[list[str]]:
-        """Return the table content as a dense `num_rows` x `num_cols` grid of strings.
-
-        Cells spanning several rows/columns have their value placed at their top-left position; the
-        remaining positions they span are left empty. Cells sharing the same top-left position have their
-        values joined in reading order, so no text is lost. The result is directly loadable into pandas via
-        `pd.DataFrame(table.to_grid())`.
-
-        Returns:
-            a list of `num_rows` lists, each of length `num_cols`
-        """
         grid = [["" for _ in range(self.num_cols)] for _ in range(self.num_rows)]
         for cell in sorted(self.cells, key=cmp_to_key(_reading_order)):
             if 0 <= cell.row_start < self.num_rows and 0 <= cell.col_start < self.num_cols and cell.value:
@@ -352,7 +262,6 @@ class Table(Element):
         return grid
 
     def render(self, row_break: str = "\n", col_break: str = "\t") -> str:
-        """Renders the table as plain text (tab-separated values)"""
         return row_break.join(col_break.join(row) for row in self.to_grid())
 
     def extra_repr(self) -> str:
@@ -366,20 +275,6 @@ class Table(Element):
 
 
 class Formula(Element):
-    r"""Implements a mathematical formula recognized on a page as LaTeX
-
-    The formula regions are located by the layout model and kept out of the regular text recognition, so the
-    formula is not duplicated in the `blocks` of the page.
-
-    Args:
-        value: the LaTeX source of the formula (tokens separated by spaces, e.g. `\frac { a } { b }`), without
-            math delimiters
-        confidence: the confidence of the formula recognition
-        geometry: bounding box of the formula in format ((xmin, ymin), (xmax, ymax)) or a (4, 2) polygon, with
-            coordinates relative to the page's size
-        objectness_score: the score of the formula region predicted by the layout model, None if unknown
-    """
-
     _exported_keys: list[str] = ["geometry", "value", "confidence", "objectness_score"]
     _children_names: list[str] = []
 
@@ -397,7 +292,6 @@ class Formula(Element):
         self.objectness_score = objectness_score
 
     def render(self) -> str:
-        """Renders the LaTeX source of the formula"""
         return self.value
 
     def extra_repr(self) -> str:
@@ -410,15 +304,6 @@ class Formula(Element):
 
 
 class Line(Element):
-    """Implements a line element as a collection of words
-
-    Args:
-        words: list of word elements
-        geometry: bounding box of the word in format ((xmin, ymin), (xmax, ymax)) where coordinates are relative to
-            the page's size. If not specified, it will be resolved by default to the smallest bounding box enclosing
-            all words in it.
-    """
-
     _exported_keys: list[str] = ["geometry", "objectness_score"]
     _children_names: list[str] = ["words"]
     words: list[Word] = []
@@ -431,12 +316,9 @@ class Line(Element):
     ) -> None:
         if geometry is None and not words:
             raise ValueError("the geometry of a line without any word can not be resolved, please pass it")
-        # Compute the objectness score of the line
         if objectness_score is None:
             objectness_score = float(np.mean([w.objectness_score for w in words]))
-        # Resolve the geometry using the smallest enclosing bounding box
         if geometry is None:
-            # Check whether this is a rotated or straight box
             box_resolution_fn = resolve_enclosing_rbbox if len(words[0].geometry) == 4 else resolve_enclosing_bbox
             geometry = box_resolution_fn([w.geometry for w in words])  # type: ignore[misc]
 
@@ -445,7 +327,6 @@ class Line(Element):
         self.objectness_score = objectness_score
 
     def render(self) -> str:
-        """Renders the full text of the element"""
         return " ".join(w.render() for w in self.words)
 
     @classmethod
@@ -458,10 +339,7 @@ class Line(Element):
 
 
 class Prediction(Word):
-    """Implements a prediction element"""
-
     def render(self) -> str:
-        """Renders the full text of the element"""
         return self.value
 
     def extra_repr(self) -> str:
@@ -469,16 +347,6 @@ class Prediction(Word):
 
 
 class Block(Element):
-    """Implements a block element as a collection of lines and artefacts
-
-    Args:
-        lines: list of line elements
-        artefacts: list of artefacts
-        geometry: bounding box of the word in format ((xmin, ymin), (xmax, ymax)) where coordinates are relative to
-            the page's size. If not specified, it will be resolved by default to the smallest bounding box enclosing
-            all lines and artefacts in it.
-    """
-
     _exported_keys: list[str] = ["geometry", "objectness_score"]
     _children_names: list[str] = ["lines", "artefacts"]
     lines: list[Line] = []
@@ -497,16 +365,12 @@ class Block(Element):
             artefacts = []
         if geometry is None and not lines and not artefacts:
             raise ValueError("the geometry of a block without any line or artefact can not be resolved, please pass it")
-        # Compute the objectness score of the block
         if objectness_score is None:
-            # A block without any word (only artefacts) takes the confidence of its artefacts, instead of NaN
             scores = [w.objectness_score for line in lines for w in line.words] or [a.confidence for a in artefacts]
             objectness_score = float(np.mean(scores))
-        # Resolve the geometry using the smallest enclosing bounding box
         if geometry is None:
             line_boxes = [word.geometry for line in lines for word in line.words]
             artefact_boxes = [artefact.geometry for artefact in artefacts]
-            # Check whether this is a rotated or straight box (geometries read back from an export are lists)
             first_geometry = lines[0].geometry if lines else artefacts[0].geometry
             box_resolution_fn = resolve_enclosing_rbbox if len(first_geometry) == 4 else resolve_enclosing_bbox
             geometry = box_resolution_fn(line_boxes + artefact_boxes)  # type: ignore
@@ -516,7 +380,6 @@ class Block(Element):
         self.objectness_score = objectness_score
 
     def render(self, line_break: str = "\n") -> str:
-        """Renders the full text of the element"""
         return line_break.join(line.render() for line in self.lines)
 
     @classmethod
@@ -530,20 +393,6 @@ class Block(Element):
 
 
 class Page(PageExportsMixin, Element):
-    """Implements a page element as a collection of blocks
-
-    Args:
-        page: image encoded as a numpy array in uint8, or a callable returning it (decoded on access)
-        blocks: list of block elements
-        page_idx: the index of the page in the input raw document
-        dimensions: the page size in pixels in format (height, width)
-        orientation: a dictionary with the value of the rotation angle in degress and confidence of the prediction
-        language: a dictionary with the language value and confidence of the prediction
-        layout: optional list of layout regions detected on the page
-        tables: optional list of tables recognized on the page. Words assigned to a table are removed from `blocks`.
-        formulas: optional list of formulas recognized on the page. Formula regions are not part of `blocks`.
-    """
-
     _exported_keys: list[str] = ["page_idx", "dimensions", "orientation", "language"]
     _children_names: list[str] = ["blocks", "layout", "tables", "formulas"]
     blocks: list[Block] = []
@@ -581,14 +430,6 @@ class Page(PageExportsMixin, Element):
         return f"dimensions={self.dimensions}"
 
     def show(self, interactive: bool = True, preserve_aspect_ratio: bool = False, **kwargs) -> None:
-        """Overlay the result on a given image
-
-        Args:
-            interactive: whether the display should be interactive
-            preserve_aspect_ratio: pass True if you passed True to the predictor
-            **kwargs: additional keyword arguments passed to the matplotlib.pyplot.show method
-                (e.g. `display_layout=False` to hide detected layout regions)
-        """
         requires_package("matplotlib", "`.show()` requires matplotlib & mplcursors installed")
         requires_package("mplcursors", "`.show()` requires matplotlib & mplcursors installed")
         import matplotlib.pyplot as plt
@@ -604,14 +445,6 @@ class Page(PageExportsMixin, Element):
         plt.show(**kwargs)
 
     def synthesize(self, **kwargs) -> np.ndarray:
-        """Synthesize the page from the predictions
-
-        Args:
-            **kwargs: keyword arguments passed to the `synthesize_page` method
-
-        Returns:
-            synthesized page
-        """
         return synthesize_page(self.export(), **kwargs)
 
     @classmethod
@@ -623,23 +456,10 @@ class Page(PageExportsMixin, Element):
             "tables": [Table.from_dict(table_dict) for table_dict in save_dict.get("tables", [])],
             "formulas": [Formula.from_dict(formula_dict) for formula_dict in save_dict.get("formulas", [])],
         })
-        # The page image is not part of the export: pass it back explicitly to restore a fully usable page
         return cls(page=_empty_page_image(page), **_kwargs)
 
 
 class KIEPage(KIEPageExportsMixin, Element):
-    """Implements a KIE page element as a collection of predictions
-
-    Args:
-        predictions: Dictionary with list of block elements for each detection class
-        page: image encoded as a numpy array in uint8, or a callable returning it (decoded on access)
-        page_idx: the index of the page in the input raw document
-        dimensions: the page size in pixels in format (height, width)
-        orientation: a dictionary with the value of the rotation angle in degress and confidence of the prediction
-        language: a dictionary with the language value and confidence of the prediction
-        layout: optional list of layout regions detected on the page
-    """
-
     _exported_keys: list[str] = ["page_idx", "dimensions", "orientation", "language"]
     _children_names: list[str] = ["predictions", "layout"]
     predictions: dict[str, list[Prediction]] = {}
@@ -668,13 +488,6 @@ class KIEPage(KIEPageExportsMixin, Element):
         return f"dimensions={self.dimensions}"
 
     def show(self, interactive: bool = True, preserve_aspect_ratio: bool = False, **kwargs) -> None:
-        """Overlay the result on a given image
-
-        Args:
-            interactive: whether the display should be interactive
-            preserve_aspect_ratio: pass True if you passed True to the predictor
-            **kwargs: keyword arguments passed to the matplotlib.pyplot.show method
-        """
         requires_package("matplotlib", "`.show()` requires matplotlib & mplcursors installed")
         requires_package("mplcursors", "`.show()` requires matplotlib & mplcursors installed")
         import matplotlib.pyplot as plt
@@ -690,14 +503,6 @@ class KIEPage(KIEPageExportsMixin, Element):
         plt.show(**kwargs)
 
     def synthesize(self, **kwargs) -> np.ndarray:
-        """Synthesize the page from the predictions
-
-        Args:
-            **kwargs: keyword arguments passed to the `synthesize_kie_page` method
-
-        Returns:
-            synthesized page
-        """
         return synthesize_kie_page(self.export(), **kwargs)
 
     @classmethod
@@ -710,17 +515,10 @@ class KIEPage(KIEPageExportsMixin, Element):
             },
             "layout": [LayoutElement.from_dict(region_dict) for region_dict in save_dict.get("layout", [])],
         })
-        # The page image is not part of the export: pass it back explicitly to restore a fully usable page
         return cls(page=_empty_page_image(page), **_kwargs)
 
 
 class Document(DocumentExportsMixin, Element):
-    """Implements a document element as a collection of pages
-
-    Args:
-        pages: list of page elements
-    """
-
     _children_names: list[str] = ["pages"]
     pages: list[Page] = []
 
@@ -731,19 +529,10 @@ class Document(DocumentExportsMixin, Element):
         super().__init__(pages=pages)
 
     def show(self, **kwargs) -> None:
-        """Overlay the result on a given image"""
         for result in self.pages:
             result.show(**kwargs)
 
     def synthesize(self, **kwargs) -> list[np.ndarray]:
-        """Synthesize all pages from their predictions
-
-        Args:
-            **kwargs: keyword arguments passed to the `Page.synthesize` method
-
-        Returns:
-            list of synthesized pages
-        """
         return [page.synthesize(**kwargs) for page in self.pages]
 
     _page_cls: Any = Page
@@ -761,12 +550,6 @@ class Document(DocumentExportsMixin, Element):
 
 
 class KIEDocument(Document):
-    """Implements a document element as a collection of pages
-
-    Args:
-        pages: list of page elements
-    """
-
     _children_names: list[str] = ["pages"]
     _page_cls: Any = KIEPage
     pages: list[KIEPage] = []  # type: ignore[assignment]

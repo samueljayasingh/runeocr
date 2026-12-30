@@ -1,7 +1,3 @@
-
-
-
-
 from typing import Any
 
 from runeocr.engine.models.utils import _CompiledModule
@@ -52,29 +48,6 @@ def table_predictor(
     batch_size: int = 2,
     **kwargs: Any,
 ) -> TablePredictor:
-    """Table structure recognition architecture.
-
-    >>> import numpy as np
-    >>> from runeocr.engine.models import table_predictor
-    >>> model = table_predictor(arch='tablecenternet', pretrained=True)
-    >>> input_page = (255 * np.random.rand(600, 800, 3)).astype(np.uint8)
-    >>> out = model([input_page])
-
-    Args:
-        arch: name of the architecture or model itself to use (e.g. 'tablecenternet')
-        pretrained: If True, returns a model pre-trained on a table structure recognition dataset
-        assume_straight_pages: if True, fit straight boxes to the detected cells
-        preserve_aspect_ratio: if True, pad the input document image to preserve the aspect ratio before
-            running the model on it
-        symmetric_pad: if True, pad the image symmetrically instead of padding at the bottom-right
-        batch_size: number of samples the model processes in parallel
-        chunk_size: maximum number of table images decoded and processed at once (32 by default): longer inputs and
-            lazy page sources (cf. `DocumentFile.from_images(..., lazy=True)`) are processed chunk by chunk
-        **kwargs: optional keyword arguments passed to the architecture
-
-    Returns:
-        Table structure recognition predictor
-    """
     return _predictor(
         arch=arch,
         pretrained=pretrained,

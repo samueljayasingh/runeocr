@@ -1,8 +1,3 @@
-
-
-
-
-
 import math
 from copy import deepcopy
 from functools import partial
@@ -30,23 +25,12 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class MAGC(nn.Module):
-    """Implements the Multi-Aspect Global Context Attention, as described in
-    <https://arxiv.org/pdf/1910.02562.pdf>`_.
-
-    Args:
-        inplanes: input channels
-        headers: number of headers to split channels
-        attn_scale: if True, re-scale attention to counteract the variance distibutions
-        ratio: bottleneck ratio
-        **kwargs
-    """
-
     def __init__(
         self,
         inplanes: int,
         headers: int = 8,
         attn_scale: bool = False,
-        ratio: float = 0.0625,  # bottleneck ratio of 1/16 as described in paper
+        ratio: float = 0.0625,
         cfg: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
@@ -70,31 +54,22 @@ class MAGC(nn.Module):
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
         batch, _, height, width = inputs.size()
-        # (N * headers, C / headers, H , W)
         x = inputs.contiguous().view(batch * self.headers, self.single_header_inplanes, height, width)
         shortcut = x
-        # (N * headers, C / headers, H * W)
         shortcut = shortcut.view(batch * self.headers, self.single_header_inplanes, height * width)
 
-        # (N * headers, 1, H, W)
         context_mask = self.conv_mask(x)
-        # (N * headers, H * W)
         context_mask = context_mask.view(batch * self.headers, -1)
 
-        # scale variance
         if self.attn_scale and self.headers > 1:
             context_mask = context_mask / math.sqrt(self.single_header_inplanes)
 
-        # (N * headers, H * W)
         context_mask = self.softmax(context_mask)
 
-        # (N * headers, C / headers)
         context = (shortcut * context_mask.unsqueeze(1)).sum(-1)
 
-        # (N, C, 1, 1)
         context = context.view(batch, self.headers * self.single_header_inplanes, 1, 1)
 
-        # Transform: B, C, 1, 1 ->  B, C, 1, 1
         transformed = self.transform(context)
         return inputs + transformed
 
@@ -118,7 +93,6 @@ def _magc_resnet(
     _cfg["classes"] = kwargs["classes"]
     kwargs.pop("classes")
 
-    # Build the model
     model = ResNet(
         num_blocks,
         output_channels,
@@ -129,10 +103,7 @@ def _magc_resnet(
         cfg=_cfg,
         **kwargs,
     )
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if kwargs["num_classes"] != len(default_cfgs[arch]["classes"]) else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -140,23 +111,6 @@ def _magc_resnet(
 
 
 def magc_resnet31(pretrained: bool = False, **kwargs: Any) -> ResNet:
-    """Resnet31 architecture with Multi-Aspect Global Context Attention as described in
-    `"MASTER: Multi-Aspect Non-local Network for Scene Text Recognition",
-    <https://arxiv.org/pdf/1910.02562.pdf>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import magc_resnet31
-    >>> model = magc_resnet31(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 224, 224), dtype=tf.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our classification dataset
-        **kwargs: keyword arguments of the ResNet architecture
-
-    Returns:
-        A feature extractor model
-    """
     return _magc_resnet(
         "magc_resnet31",
         pretrained,

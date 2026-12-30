@@ -1,9 +1,3 @@
-"""Text detection / recognition / layout / table / formula stack. Our own copy of the source, so it can be modified freely.
-
-Weights are cached inside the
-package (runeocr/models/engine/models) instead of ~/.cache/ocr_engine unless OCR_ENGINE_CACHE_DIR is already set.
-"""
-
 import os as _os
 
 _os.environ.setdefault("USE_TORCH", "1")

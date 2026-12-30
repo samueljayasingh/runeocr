@@ -1,7 +1,3 @@
-
-
-
-
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -22,29 +18,6 @@ __all__ = ["KIEPredictor"]
 
 
 class KIEPredictor(nn.Module, _KIEPredictor):
-    """Implements an object able to localize and identify text elements in a set of documents
-
-    Args:
-        det_predictor: detection module
-        reco_predictor: recognition module
-        assume_straight_pages: if True, speeds up the inference by assuming you only pass straight pages
-            without rotated textual elements.
-        straighten_pages: if True, estimates the page general orientation based on the median line orientation.
-            Then, rotates page before passing it to the deep learning modules. The final predictions will be remapped
-            accordingly. Doing so will improve performances for documents with page-uniform rotations.
-        detect_orientation: if True, the estimated general page orientation will be added to the predictions for each
-            page. Doing so will slightly deteriorate the overall latency.
-        detect_language: if True, the language prediction will be added to the predictions for each
-            page. Doing so will slightly deteriorate the overall latency.
-        preserve_original_coords: if True and straighten_pages is True, bounding boxes are mapped back to the
-            original page coordinates. Useful for redaction and annotation.
-        layout_predictor: optional layout detection module
-        page_chunk_size: the maximum number of pages processed at once (32 by default) for lazy page sources
-            (cf. `DocumentFile.from_pdf(..., lazy=True)`), iterators and :meth:`stream`, with a memory footprint that
-            does not grow with the number of pages. Lists and tuples of pages are processed in a single pass.
-        **kwargs: keyword args of `DocumentBuilder`
-    """
-
     def __init__(
         self,
         det_predictor: DetectionPredictor,
@@ -82,18 +55,6 @@ class KIEPredictor(nn.Module, _KIEPredictor):
         pages: Sequence[np.ndarray] | Iterable[np.ndarray],
         **kwargs: Any,
     ) -> Document:
-        """Predict on a document
-
-        Args:
-            pages: a list of pages (numpy arrays of shape H x W x C), processed in a single pass, or a lazy page
-                source (cf. `DocumentFile.from_pdf(..., lazy=True)`) or any iterable of pages, processed chunk by
-                chunk (`page_chunk_size` pages at a time) with a bounded memory footprint
-            **kwargs: keyword arguments forwarded to the sub-predictors, and `on_error` for lazy page sources
-                (cf. :meth:`stream`): "skip" leaves out the pages that cannot be read instead of raising an error
-
-        Returns:
-            the predicted document
-        """
         return self._run(pages, **kwargs)
 
     @torch.inference_mode()
@@ -105,20 +66,17 @@ class KIEPredictor(nn.Module, _KIEPredictor):
         if len(pages) == 0:
             return KIEDocument(pages=[])
 
-        # Dimension check
         if any(page.ndim != 3 for page in pages):
             raise ValueError("incorrect input shape: all pages are expected to be multi-channel 2D images.")
 
         origin_page_shapes = [page.shape[:2] for page in pages]
 
         if not self.straighten_pages:
-            # Detect layout regions on the pages
             regions = self.layout_predictor(pages, **kwargs) if self.layout_predictor is not None else None
             det_pages = self._mask_regions(pages, regions)
         else:
             det_pages = pages
 
-        # Localize text elements (segmentation maps are only materialized when actually consumed)
         if self.detect_orientation or self.straighten_pages:
             loc_preds, out_maps = self.det_predictor(det_pages, return_maps=True, **kwargs)
             bin_thresh = kwargs.get("bin_thresh", getattr(self.det_predictor.model.postprocessor, "bin_thresh", 0.3))
@@ -129,7 +87,6 @@ class KIEPredictor(nn.Module, _KIEPredictor):
         else:
             loc_preds = self.det_predictor(det_pages, **kwargs)
 
-        # Detect document rotation and rotate pages
         if self.detect_orientation:
             general_pages_orientations, origin_pages_orientations = self._get_orientations(pages, seg_maps)
             orientations = [
@@ -145,29 +102,23 @@ class KIEPredictor(nn.Module, _KIEPredictor):
             pages, m_invs = self._straighten_pages(
                 pages, seg_maps, general_pages_orientations, origin_pages_orientations
             )
-            # update page shapes after straightening
             origin_page_shapes = [page.shape[:2] for page in pages]
             _straight_shapes = origin_page_shapes
 
-            # Detect layout regions on the pages
             regions = self.layout_predictor(pages, **kwargs) if self.layout_predictor is not None else None
             det_pages = self._mask_regions(pages, regions)
 
-            # Forward again to get predictions on straight pages
             loc_preds = self._detect_straightened(loc_preds, _orig_pages, pages, det_pages, **kwargs)
 
         dict_loc_preds: dict[str, list[np.ndarray]] = invert_data_structure(loc_preds)  # type: ignore[assignment]
 
-        # Detach objectness scores from loc_preds
         objectness_scores = {}
         for class_name, det_preds in dict_loc_preds.items():
             _loc_preds, _scores = detach_scores(det_preds)
             dict_loc_preds[class_name] = _loc_preds
             objectness_scores[class_name] = _scores
 
-        # Apply hooks to loc_preds if any, before the crops are extracted so that the hooked boxes are read
         if self.hooks:
-            # Pass a copy, so that a hook modifying its input in place does not alter the reference
             hooked_preds: Any = {class_name: list(preds) for class_name, preds in dict_loc_preds.items()}
             for hook in self.hooks:
                 hooked_preds = hook(hooked_preds)
@@ -181,7 +132,6 @@ class KIEPredictor(nn.Module, _KIEPredictor):
                     dict_loc_preds[class_name], hooked_preds[class_name], objectness_scores[class_name]
                 )
 
-        # Crop images
         crops = {}
         for class_name in dict_loc_preds.keys():
             crops[class_name], dict_loc_preds[class_name], objectness_scores[class_name] = self._prepare_crops(
@@ -192,7 +142,6 @@ class KIEPredictor(nn.Module, _KIEPredictor):
                 assume_horizontal=self._page_orientation_disabled,
             )
 
-        # Rectify crop orientation
         crop_orientations: Any = {}
         if not self.assume_straight_pages:
             for class_name in dict_loc_preds.keys():
@@ -203,7 +152,6 @@ class KIEPredictor(nn.Module, _KIEPredictor):
                     {"value": orientation[0], "confidence": orientation[1]} for orientation in word_orientations
                 ]
 
-        # Identify character sequences
         word_preds = {
             k: self.reco_predictor([crop for page_crops in crop_value for crop in page_crops], **kwargs)
             for k, crop_value in crops.items()
@@ -242,7 +190,6 @@ class KIEPredictor(nn.Module, _KIEPredictor):
             regions,
         )
 
-        # manipulate the already built Document to restore the original pages / shapes and geometries
         if self.straighten_pages and self.preserve_original_coords:
             out = self._remap_to_original_coords(out, _orig_shapes, _straight_shapes, m_invs, _orig_pages)  # type: ignore[assignment]
         return out

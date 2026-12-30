@@ -1,7 +1,3 @@
-
-
-
-
 from collections.abc import Callable
 from typing import Any
 
@@ -44,13 +40,6 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class FastNeck(nn.Module):
-    """Neck of the FAST architecture, composed of a series of 3x3 convolutions and upsampling layers.
-
-    Args:
-        in_channels: number of input channels
-        out_channels: number of output channels
-    """
-
     def __init__(
         self,
         in_channels: int,
@@ -73,15 +62,6 @@ class FastNeck(nn.Module):
 
 
 class FastHead(nn.Sequential):
-    """Head of the FAST architecture
-
-    Args:
-        in_channels: number of input channels
-        num_classes: number of output classes
-        out_channels: number of output channels
-        dropout: dropout probability
-    """
-
     def __init__(
         self,
         in_channels: int,
@@ -98,30 +78,13 @@ class FastHead(nn.Sequential):
 
 
 class FAST(_FAST, nn.Module):
-    """FAST as described in `"FAST: Faster Arbitrarily-Shaped Text Detector with Minimalist Kernel Representation"
-    <https://arxiv.org/pdf/2111.02394.pdf>`_.
-
-    Args:
-        feat extractor: the backbone serving as feature extractor
-        bin_thresh: threshold for binarization
-        box_thresh: minimal objectness score to consider a box
-        dropout_prob: dropout probability
-        pooling_size: size of the pooling layer
-        assume_straight_pages: if True, fit straight bounding boxes only
-        exportable: onnx exportable returns only logits
-        cfg: the configuration dict of the model
-        class_names: list of class names
-        mask_empty_classes: if True, a class without any box in an image is masked out of the loss (use it for
-            partially annotated data); by default the absence is supervised as background
-    """
-
     def __init__(
         self,
         feat_extractor: IntermediateLayerGetter,
         bin_thresh: float = 0.1,
         box_thresh: float = 0.1,
         dropout_prob: float = 0.1,
-        pooling_size: int = 4,  # different from paper performs better on close text-rich images
+        pooling_size: int = 4,
         assume_straight_pages: bool = True,
         exportable: bool = False,
         cfg: dict[str, Any] = {},
@@ -138,7 +101,6 @@ class FAST(_FAST, nn.Module):
         self.assume_straight_pages = assume_straight_pages
 
         self.feat_extractor = feat_extractor
-        # Identify the number of channels for the neck & head initialization
         _is_training = self.feat_extractor.training
         self.feat_extractor = self.feat_extractor.eval()
         with torch.no_grad():
@@ -148,21 +110,16 @@ class FAST(_FAST, nn.Module):
         if _is_training:
             self.feat_extractor = self.feat_extractor.train()
 
-        # Initialize neck & head
         self.neck = FastNeck(feat_out_channels[0], feat_out_channels[1])
         self.prob_head = FastHead(feat_out_channels[-1], num_classes, feat_out_channels[1], dropout_prob)
 
-        # NOTE: The post processing from the paper works not well for text-rich images
-        # so we use a modified version from DBNet
         self.postprocessor = FASTPostProcessor(
             assume_straight_pages=assume_straight_pages, bin_thresh=bin_thresh, box_thresh=box_thresh
         )
 
-        # Pooling layer as erosion reversal as described in the paper
         self.pooling = nn.MaxPool2d(kernel_size=pooling_size // 2 + 1, stride=1, padding=(pooling_size // 2) // 2)
 
         for n, m in self.named_modules():
-            # Don't override the initialization of the backbone
             if n.startswith("feat_extractor."):
                 continue
             if isinstance(m, nn.Conv2d):
@@ -174,12 +131,6 @@ class FAST(_FAST, nn.Module):
                 m.bias.data.zero_()
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
     def forward(
@@ -189,10 +140,8 @@ class FAST(_FAST, nn.Module):
         return_model_output: bool = False,
         return_preds: bool = False,
     ) -> dict[str, torch.Tensor]:
-        # Extract feature maps at different stages
         feats = self.feat_extractor(x)
         feats = [feats[str(idx)] for idx in range(len(feats))]
-        # Pass through the Neck & Head & Upsample
         feat_concat = self.neck(feats)
         logits = F.interpolate(self.prob_head(feat_concat), size=x.shape[-2:], mode="bilinear")
 
@@ -208,7 +157,6 @@ class FAST(_FAST, nn.Module):
             out["out_map"] = prob_map
 
         if target is None or return_preds:
-            # Disable for torch.compile compatibility
             @torch.compiler.disable
             def _postprocess(prob_map: torch.Tensor) -> list[dict[str, Any]]:
                 return [
@@ -216,7 +164,6 @@ class FAST(_FAST, nn.Module):
                     for preds in self.postprocessor(prob_map.detach().cpu().permute((0, 2, 3, 1)).numpy())
                 ]
 
-            # Post-process boxes (keep only text predictions)
             out["preds"] = _postprocess(prob_map)
 
         if target is not None:
@@ -231,16 +178,6 @@ class FAST(_FAST, nn.Module):
         target: list[np.ndarray],
         eps: float = 1e-6,
     ) -> torch.Tensor:
-        """Compute fast loss, 2 x Dice loss where the text kernel loss is scaled by 0.5.
-
-        Args:
-            out_map: output feature map of the model of shape (N, num_classes, H, W)
-            target: list of dictionary where each dict has a `boxes` and a `flags` entry
-            eps: epsilon factor in dice loss
-
-        Returns:
-            A loss tensor
-        """
         targets = self.build_target(target, out_map.shape[1:])  # type: ignore[arg-type]
 
         seg_target, seg_mask = torch.from_numpy(targets[0]), torch.from_numpy(targets[1])
@@ -265,7 +202,6 @@ class FAST(_FAST, nn.Module):
 
                 selected_mask = ((score[class_idx] >= threshold) | (gt[class_idx] > 0.5)) & (mask[class_idx] > 0.5)
                 masks.append(selected_mask)
-            # combine all masks to shape (len(masks), H, W)
             return torch.stack(masks).unsqueeze(0).float()
 
         pooled_logits = self.pooling(out_map)
@@ -273,28 +209,22 @@ class FAST(_FAST, nn.Module):
         prob_map = torch.sigmoid(pooled_logits)
 
         def masked_class_mean(per_class: torch.Tensor, valid: torch.Tensor) -> torch.Tensor:
-            # Average over the classes that have something to supervise; a graph-preserving zero if none has
             return (per_class * valid).sum() / valid.sum().clamp(min=1)
 
-        # As described in the paper, we use the Dice loss for the text segmentation map and the Dice loss scaled by 0.5.
         selected_masks = torch.cat(
             [ohem_sample(score, gt, mask) for score, gt, mask in zip(prob_map, seg_target, seg_mask)], 0
         ).float()
         inter = (selected_masks * prob_map * seg_target).sum((0, 2, 3))
         cardinality = (selected_masks * (prob_map + seg_target)).sum((0, 2, 3))
         text_dice = 1 - 2 * inter / (cardinality + eps)
-        # With no positive pixel in the batch, Dice is a constant with zero gradient: false positives of that class
-        # would never be penalised. Supervise such classes as background with a BCE on the selected pixels instead.
         num_selected = selected_masks.sum((0, 2, 3))
         has_pos = (selected_masks * seg_target).sum((0, 2, 3)) > 0
         neg_bce = (selected_masks * F.softplus(pooled_logits)).sum((0, 2, 3)) / num_selected.clamp(min=1)
         text_loss = masked_class_mean(torch.where(has_pos, text_dice, neg_bce), num_selected > 0) * 0.5
 
-        # As described in the paper, we use the Dice loss for the text kernel map.
         selected_masks = seg_target * seg_mask
         inter = (selected_masks * kernels * shrunken_kernel).sum((0, 2, 3))  # noqa
         cardinality = (selected_masks * (kernels + shrunken_kernel)).sum((0, 2, 3))  # noqa
-        # The kernel map is only defined inside text regions: skip the classes without any in the batch
         kernel_dice = 1 - 2 * inter / (cardinality + eps)
         kernel_loss = masked_class_mean(kernel_dice, selected_masks.sum((0, 2, 3)) > 0)
 
@@ -302,14 +232,6 @@ class FAST(_FAST, nn.Module):
 
 
 def reparameterize(model: FAST | nn.Module) -> FAST:
-    """Fuse batchnorm and conv layers and reparameterize the model
-
-    Args:
-        model: the FAST model to reparameterize
-
-    Returns:
-        the reparameterized model
-    """
     last_conv = None
     last_conv_name = None
 
@@ -319,7 +241,6 @@ def reparameterize(model: FAST | nn.Module) -> FAST:
 
     for name, child in model.named_children():
         if isinstance(child, nn.BatchNorm2d):
-            # fuse batchnorm only if it is followed by a conv layer
             if last_conv is None:
                 continue
             conv_w = last_conv.weight
@@ -351,7 +272,6 @@ def _fast(
 ) -> FAST:
     pretrained_backbone = pretrained_backbone and not pretrained
 
-    # Build the feature extractor
     feat_extractor = IntermediateLayerGetter(
         backbone_fn(pretrained_backbone),
         {layer_name: str(idx) for idx, layer_name in enumerate(feat_layers)},
@@ -361,12 +281,8 @@ def _fast(
         kwargs["class_names"] = default_cfgs[arch].get("class_names", [CLASS_NAME])
     else:
         kwargs["class_names"] = sorted(kwargs["class_names"])
-    # Build the model
     model = FAST(feat_extractor, cfg=default_cfgs[arch], **kwargs)
-    # Load pretrained parameters
     if pretrained:
-        # The number of class_names is not the same as the number of classes in the pretrained model =>
-        # remove the layer weights
         _ignore_keys = (
             ignore_keys if kwargs["class_names"] != default_cfgs[arch].get("class_names", [CLASS_NAME]) else None
         )
@@ -376,22 +292,6 @@ def _fast(
 
 
 def fast_tiny(pretrained: bool = False, **kwargs: Any) -> FAST:
-    """FAST as described in `"FAST: Faster Arbitrarily-Shaped Text Detector with Minimalist Kernel Representation"
-    <https://arxiv.org/pdf/2111.02394.pdf>`_, using a tiny TextNet backbone.
-
-    >>> import torch
-    >>> from runeocr.engine.models import fast_tiny
-    >>> model = fast_tiny(pretrained=True)
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the DBNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _fast(
         "fast_tiny",
         pretrained,
@@ -403,22 +303,6 @@ def fast_tiny(pretrained: bool = False, **kwargs: Any) -> FAST:
 
 
 def fast_small(pretrained: bool = False, **kwargs: Any) -> FAST:
-    """FAST as described in `"FAST: Faster Arbitrarily-Shaped Text Detector with Minimalist Kernel Representation"
-    <https://arxiv.org/pdf/2111.02394.pdf>`_, using a small TextNet backbone.
-
-    >>> import torch
-    >>> from runeocr.engine.models import fast_small
-    >>> model = fast_small(pretrained=True)
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the DBNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _fast(
         "fast_small",
         pretrained,
@@ -430,22 +314,6 @@ def fast_small(pretrained: bool = False, **kwargs: Any) -> FAST:
 
 
 def fast_base(pretrained: bool = False, **kwargs: Any) -> FAST:
-    """FAST as described in `"FAST: Faster Arbitrarily-Shaped Text Detector with Minimalist Kernel Representation"
-    <https://arxiv.org/pdf/2111.02394.pdf>`_, using a base TextNet backbone.
-
-    >>> import torch
-    >>> from runeocr.engine.models import fast_base
-    >>> model = fast_base(pretrained=True)
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the DBNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _fast(
         "fast_base",
         pretrained,

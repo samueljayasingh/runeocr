@@ -1,7 +1,3 @@
-
-
-
-
 import math
 from collections.abc import Callable
 from copy import deepcopy
@@ -36,13 +32,6 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class CharEmbedding(nn.Module):
-    """Implements the character embedding module
-
-    Args:
-        vocab_size: size of the vocabulary
-        d_model: dimension of the model
-    """
-
     def __init__(self, vocab_size: int, d_model: int):
         super().__init__()
         self.embedding = nn.Embedding(vocab_size, d_model)
@@ -53,16 +42,6 @@ class CharEmbedding(nn.Module):
 
 
 class PARSeqDecoder(nn.Module):
-    """Implements decoder module of the PARSeq model
-
-    Args:
-        d_model: dimension of the model
-        num_heads: number of attention heads
-        ffd: dimension of the feed forward layer
-        ffd_ratio: depth multiplier for the feed forward layer
-        dropout: dropout rate
-    """
-
     def __init__(
         self,
         d_model: int,
@@ -85,7 +64,6 @@ class PARSeqDecoder(nn.Module):
         self.feed_forward_dropout = nn.Dropout(dropout)
 
     def project_content(self, content: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Normalize and project the content into the keys and values of the self-attention"""
         content_norm = self.content_norm(content)
         return self.attention.project_kv(content_norm, content_norm)
 
@@ -99,21 +77,6 @@ class PARSeqDecoder(nn.Module):
         memory_kv: tuple[torch.Tensor, torch.Tensor] | None = None,
         keys_transposed: bool = False,
     ):
-        """Decode the target queries
-
-        Args:
-            target: target queries of shape (N, L, d_model)
-            content: content of shape (N, S, d_model), unused if `content_kv` is given
-            memory: encoded image of shape (N, T, d_model), unused if `memory_kv` is given
-            target_mask: optional mask of the content for the target queries
-            content_kv: optional keys and values of the content, cf. `project_content`
-            memory_kv: optional keys and values of the memory, cf. `MultiHeadAttention.project_kv`
-            keys_transposed: whether the keys of `content_kv` and `memory_kv` are transposed, of shape
-                (N, num_heads, d_k, S) (inference, cf. `MultiHeadAttention.attend_transposed`)
-
-        Returns:
-            the decoded queries of shape (N, L, d_model)
-        """
         query_norm = self.query_norm(target)
         if content_kv is None:
             content_kv = self.project_content(content)
@@ -128,34 +91,15 @@ class PARSeqDecoder(nn.Module):
 
 
 class PARSeq(_PARSeq, nn.Module):
-    """Implements a PARSeq architecture as described in `"Scene Text Recognition
-    with Permuted Autoregressive Sequence Models" <https://arxiv.org/pdf/2207.06966>`_.
-    Slightly modified implementation based on the official Pytorch implementation: <https://github.com/baudm/parseq/tree/main`_.
-
-    Args:
-        feature_extractor: the backbone serving as feature extractor
-        vocab: vocabulary used for encoding
-        embedding_units: number of embedding units
-        max_length: maximum word length handled by the model
-        dropout_prob: dropout probability for the decoder
-        dec_num_heads: number of attention heads in the decoder
-        dec_ff_dim: dimension of the feed forward layer in the decoder
-        dec_ffd_ratio: depth multiplier for the feed forward layer in the decoder
-        input_shape: input shape of the image
-        exportable: onnx exportable returns only logits
-        cfg: dictionary containing information about the model
-        confidence_aggregation: aggregation method of the character probabilities into the word confidence
-    """
-
     def __init__(
         self,
         feature_extractor,
         vocab: str,
         embedding_units: int,
-        max_length: int = 32,  # different from the paper
+        max_length: int = 32,
         dropout_prob: float = 0.1,
         dec_num_heads: int = 12,
-        dec_ff_dim: int = 384,  # we use it from the original implementation instead of 2048
+        dec_ff_dim: int = 384,
         dec_ffd_ratio: int = 4,
         input_shape: tuple[int, int, int] = (3, 32, 128),
         exportable: bool = False,
@@ -172,17 +116,16 @@ class PARSeq(_PARSeq, nn.Module):
 
         self.feat_extractor = feature_extractor
         self.decoder = PARSeqDecoder(embedding_units, dec_num_heads, dec_ff_dim, dec_ffd_ratio, dropout_prob)
-        self.head = nn.Linear(embedding_units, self.vocab_size + 1)  # +1 for EOS
-        self.embed = CharEmbedding(self.vocab_size + 3, embedding_units)  # +3 for SOS, EOS, PAD
+        self.head = nn.Linear(embedding_units, self.vocab_size + 1)
+        self.embed = CharEmbedding(self.vocab_size + 3, embedding_units)
 
-        self.pos_queries = nn.Parameter(torch.Tensor(1, self.max_length + 1, embedding_units))  # +1 for EOS
+        self.pos_queries = nn.Parameter(torch.Tensor(1, self.max_length + 1, embedding_units))
         self.dropout = nn.Dropout(p=dropout_prob)
 
         self.postprocessor = PARSeqPostProcessor(vocab=self.vocab, confidence_aggregation=confidence_aggregation)
 
         nn.init.trunc_normal_(self.pos_queries, std=0.02)
         for n, m in self.named_modules():
-            # Don't override the initialization of the backbone
             if n.startswith("feat_extractor."):
                 continue
             if isinstance(m, nn.Linear):
@@ -198,13 +141,6 @@ class PARSeq(_PARSeq, nn.Module):
                 nn.init.constant_(m.bias, 0)
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
-        # NOTE: This is required to make the model backward compatible with already trained models the OCR engine version <0.11.1
         if kwargs.get("ignore_keys") is None:
             kwargs["ignore_keys"] = []
 
@@ -221,14 +157,12 @@ class PARSeq(_PARSeq, nn.Module):
         # Borrowed from https://github.com/baudm/parseq/blob/main/strhub/models/parseq/system.py
         # with small modifications
 
-        max_num_chars = int(seqlen.max().item())  # get longest sequence length in batch
+        max_num_chars = int(seqlen.max().item())
         perms = [torch.arange(max_num_chars, device=seqlen.device)]
 
         max_perms = math.factorial(max_num_chars) // 2
         num_gen_perms = min(3, max_perms)
         if max_num_chars < 5:
-            # Pool of permutations to sample from. We only need the first half (if complementary option is selected)
-            # Special handling for max_num_chars == 4 which correctly divides the pool into the flipped halves
             if max_num_chars == 4:
                 selector = [0, 3, 4, 6, 9, 10, 12, 16, 17, 18, 19, 21]
             else:
@@ -236,7 +170,6 @@ class PARSeq(_PARSeq, nn.Module):
             perm_pool = torch.as_tensor(list(permutations(range(max_num_chars), max_num_chars)), device=seqlen.device)[
                 selector
             ]
-            # If the forward permutation is always selected, no need to add it to the pool for sampling
             perm_pool = perm_pool[1:]
             final_perms = torch.stack(perms)
             if len(perm_pool):
@@ -259,7 +192,6 @@ class PARSeq(_PARSeq, nn.Module):
         return combined
 
     def generate_permutations_attention_masks(self, permutation: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        # Generate source and target mask for the decoder attention.
         sz = permutation.shape[0]
         mask = torch.ones((sz, sz), device=permutation.device)
 
@@ -280,9 +212,7 @@ class PARSeq(_PARSeq, nn.Module):
         target_mask: torch.Tensor | None = None,
         target_query: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Add positional information to the target sequence and pass it through the decoder."""
         batch_size, sequence_length = target.shape
-        # apply positional information to the target sequence excluding the SOS token
         null_ctx = self.embed(target[:, :1])
         content = self.pos_queries[:, : sequence_length - 1] + self.embed(target[:, 1:])
         content = self.dropout(torch.cat([null_ctx, content], dim=1))
@@ -292,16 +222,13 @@ class PARSeq(_PARSeq, nn.Module):
         return self.decoder(target_query, content, memory, target_mask)
 
     def decode_autoregressive(self, features: torch.Tensor, max_len: int | None = None) -> torch.Tensor:
-        """Generate predictions for the given features."""
         max_length = max_len if max_len is not None else self.max_length
         max_length = min(max_length, self.max_length) + 1
-        # Padding symbol + SOS at the beginning
         ys = torch.full(
             (features.size(0), max_length), self.vocab_size + 2, dtype=torch.long, device=features.device
-        )  # pad
-        ys[:, 0] = self.vocab_size + 1  # SOS token
+        )
+        ys[:, 0] = self.vocab_size + 1
         pos_queries = self.pos_queries[:, :max_length].expand(features.size(0), -1, -1)
-        # Create query mask for the decoder attention
         query_mask = (
             torch.tril(torch.ones((max_length, max_length), device=features.device), diagonal=0).to(dtype=torch.bool)
         ).int()
@@ -309,12 +236,10 @@ class PARSeq(_PARSeq, nn.Module):
         if max_len is None and torch.compiler.is_exporting():
             return self._decode_autoregressive_loop(features, ys, pos_queries, query_mask)
 
-        # Incremental decoding: project the image features once and the content one token at a time (cached)
         memory_kv = self.decoder.cross_attention.project_kv(features, features)
         content_kv: tuple[torch.Tensor, torch.Tensor] | None = None
         pos_logits = []
         for i in range(max_length):
-            # Content of the last token: its embedding, with the position it is read at (none for SOS)
             content = self.embed(ys[:, i : i + 1])
             if i > 0:
                 content = self.pos_queries[:, i - 1 : i] + content
@@ -322,7 +247,6 @@ class PARSeq(_PARSeq, nn.Module):
             if content_kv is not None:
                 key, value = torch.cat([content_kv[0], key], dim=2), torch.cat([content_kv[1], value], dim=2)
             content_kv = (key, value)
-            # Decode one token at a time without providing information about the future tokens
             tgt_out = self.decoder(
                 self.dropout(pos_queries[:, i : i + 1]), None, None, content_kv=content_kv, memory_kv=memory_kv
             )
@@ -330,63 +254,39 @@ class PARSeq(_PARSeq, nn.Module):
             pos_logits.append(pos_prob)
 
             if i + 1 < max_length:
-                # Update with the next token
                 ys[:, i + 1] = pos_prob.squeeze().argmax(-1)
 
-                # Stop decoding if all sequences have reached the EOS token
-                # NOTE: `break` isn't correctly translated to Onnx so we don't break here if we want to export
                 if not self.exportable and max_len is None and (ys == self.vocab_size).any(dim=-1).all():
                     break
 
-        logits = torch.cat(pos_logits, dim=1)  # (N, max_length, vocab_size + 1)
+        logits = torch.cat(pos_logits, dim=1)
 
-        # Prepare target input for 1 refine iteration
         sos = torch.full((features.size(0), 1), self.vocab_size + 1, dtype=torch.long, device=features.device)
         return self._refine(torch.cat([sos, logits[:, :-1].argmax(-1)], dim=1), features, pos_queries, query_mask)
 
     def _refine(
         self, ys: torch.Tensor, features: torch.Tensor, pos_queries: torch.Tensor, query_mask: torch.Tensor
     ) -> torch.Tensor:
-        """One refine iteration of the decoded tokens `ys` (starting with SOS), with the context of every token"""
         max_length = query_mask.shape[0]
-        # Update query mask
         query_mask[torch.triu(torch.ones(max_length, max_length, dtype=torch.bool, device=features.device), 2)] = 1
 
-        # Create padding mask for refined target input maskes all behind EOS token as False
-        # (N, 1, 1, max_length)
         target_pad_mask = ~((ys == self.vocab_size).int().cumsum(-1) > 0).unsqueeze(1).unsqueeze(1)
         mask = (target_pad_mask.bool() & query_mask[:, : ys.shape[1]].bool()).int()
-        return self.head(self.decode(ys, features, mask, target_query=pos_queries))  # (N, max_length, vocab_size + 1)
+        return self.head(self.decode(ys, features, mask, target_query=pos_queries))
 
     def _decode_autoregressive_loop(
         self, features: torch.Tensor, ys: torch.Tensor, pos_queries: torch.Tensor, query_mask: torch.Tensor
     ) -> torch.Tensor:
-        """Autoregressive decoding with `torch.while_loop`, used when the model is traced by `torch.export` (e.g.
-        `export_model_to_onnx(..., dynamo=True)`): it is exported as an ONNX `Loop`, which stops once every sequence is
-        complete, instead of the `max_length` unrolled steps of the tracing exporter
-
-        Args:
-            features: the image features
-            ys: the initial tokens (SOS, then padding), of shape (N, max_length)
-            pos_queries: the position queries, of shape (N, max_length, d_model)
-            query_mask: the query mask of the decoder attention
-
-        Returns:
-            the refined logits, as `decode_autoregressive`
-        """
         from torch._higher_order_ops.while_loop import while_loop
 
         decoder, length, eos = self.decoder, ys.shape[1], self.vocab_size
         heads, head_dim = decoder.attention.num_heads, decoder.attention.d_k
         positions = torch.arange(length, device=features.device).view(1, -1)
-        # Keys transposed once (image features) or when written (content): no transpose in the loop
         memory_k, memory_v = decoder.cross_attention.project_kv(features, features)
         memory_kv = (memory_k.transpose(-2, -1).contiguous(), memory_v)
-        # The content of a token is its embedding, with the position it is read at (none for SOS)
         content_pos = F.pad(self.pos_queries[:, : length - 1], (0, 0, 1, 0))
 
         def cond_fn(step: torch.Tensor, ys: torch.Tensor, keys: torch.Tensor, values: torch.Tensor):
-            # Stop once every sequence has reached the EOS token
             return (step < length) & ~(ys == eos).any(dim=-1).all()
 
         def body_fn(step: torch.Tensor, ys: torch.Tensor, keys: torch.Tensor, values: torch.Tensor):
@@ -394,7 +294,6 @@ class PARSeq(_PARSeq, nn.Module):
             content = self.embed(ys.index_select(1, idx)) + content_pos.index_select(1, idx)
             key, value = decoder.project_content(self.dropout(content))
             keys, values = keys.index_copy(3, idx, key.transpose(-2, -1)), values.index_copy(2, idx, value)
-            # Decode one token at a time without providing information about the future tokens
             query = self.dropout(self.pos_queries.index_select(1, idx).expand(ys.shape[0], -1, -1))
             tgt_out = decoder(
                 query,
@@ -405,17 +304,15 @@ class PARSeq(_PARSeq, nn.Module):
                 memory_kv=memory_kv,
                 keys_transposed=True,
             )
-            # Write the next token (none after the last step)
             ys = torch.where(positions == step + 1, self.head(tgt_out)[:, 0].argmax(-1, keepdim=True), ys)
             return step + 1, ys, keys, values
 
         buffers = [
-            features.new_zeros(features.size(0), heads, head_dim, length),  # transposed keys
+            features.new_zeros(features.size(0), heads, head_dim, length),
             features.new_zeros(features.size(0), heads, length, head_dim),
         ]
         step = torch.zeros((), dtype=torch.long, device=features.device)
         steps, ys, _, _ = while_loop(cond_fn, body_fn, (step, ys, *buffers))
-        # The positions that were not decoded come after the EOS of every sequence: they are read as padding
         return self._refine(torch.where(positions < steps, ys, eos), features, pos_queries, query_mask)
 
     def forward(
@@ -425,44 +322,36 @@ class PARSeq(_PARSeq, nn.Module):
         return_model_output: bool = False,
         return_preds: bool = False,
     ) -> dict[str, Any]:
-        features = self.feat_extractor(x)["features"]  # (batch_size, patches_seqlen, d_model)
-        # remove cls token
+        features = self.feat_extractor(x)["features"]
         features = features[:, 1:, :]
 
         if self.training and target is None:
             raise ValueError("Need to provide labels during training")
 
         if target is not None:
-            # Build target tensor
             _gt, _seq_len = self.build_target(target)
             gt, seq_len = torch.from_numpy(_gt).to(dtype=torch.long).to(x.device), torch.tensor(_seq_len).to(x.device)
-            gt = gt[:, : int(seq_len.max().item()) + 2]  # slice up to the max length of the batch + 2 (SOS + EOS)
+            gt = gt[:, : int(seq_len.max().item()) + 2]
 
             if self.training:
-                # Generate permutations for the target sequences
                 tgt_perms = self.generate_permutations(seq_len)
 
-                gt_in = gt[:, :-1]  # remove EOS token from longest target sequence
-                gt_out = gt[:, 1:]  # remove SOS token
-                # Create padding mask for target input
-                # [True, True, True, ..., False, False, False] -> False is masked
+                gt_in = gt[:, :-1]
+                gt_out = gt[:, 1:]
                 padding_mask = ~(
                     ((gt_in == self.vocab_size + 2) | (gt_in == self.vocab_size)).int().cumsum(-1) > 0
-                ).unsqueeze(1).unsqueeze(1)  # (N, 1, 1, seq_len)
+                ).unsqueeze(1).unsqueeze(1)
 
                 loss = torch.tensor(0.0, device=features.device)
                 loss_numel: int | float = 0
                 n = (gt_out != self.vocab_size + 2).sum().item()
                 for i, perm in enumerate(tgt_perms):
-                    _, target_mask = self.generate_permutations_attention_masks(perm)  # (seq_len, seq_len)
-                    # combine both masks
-                    mask = (target_mask.bool() & padding_mask.bool()).int()  # (N, 1, seq_len, seq_len)
+                    _, target_mask = self.generate_permutations_attention_masks(perm)
+                    mask = (target_mask.bool() & padding_mask.bool()).int()
 
                     logits = self.head(self.decode(gt_in, features, mask)).flatten(end_dim=1)
                     loss += n * F.cross_entropy(logits, gt_out.flatten(), ignore_index=self.vocab_size + 2)
                     loss_numel += n
-                    # After the second iteration (i.e. done with canonical and reverse orderings),
-                    # remove the [EOS] tokens for the succeeding perms
                     if i == 1:
                         gt_out = torch.where(gt_out == self.vocab_size, self.vocab_size + 2, gt_out)
                         n = (gt_out != self.vocab_size + 2).sum().item()
@@ -470,8 +359,8 @@ class PARSeq(_PARSeq, nn.Module):
                 loss /= loss_numel
 
             else:
-                gt = gt[:, 1:]  # remove SOS token
-                max_len = gt.shape[1] - 1  # exclude EOS token
+                gt = gt[:, 1:]
+                max_len = gt.shape[1] - 1
                 logits = self.decode_autoregressive(features, max_len)
                 loss = F.cross_entropy(logits.flatten(end_dim=1), gt.flatten(), ignore_index=self.vocab_size + 2)
         else:
@@ -488,12 +377,10 @@ class PARSeq(_PARSeq, nn.Module):
             out["out_map"] = logits
 
         if target is None or return_preds:
-            # Disable for torch.compile compatibility
             @torch.compiler.disable
             def _postprocess(logits: torch.Tensor) -> list[tuple[str, float]]:
                 return self.postprocessor(logits)
 
-            # Post-process boxes
             out["preds"] = _postprocess(logits)
 
         if target is not None:
@@ -503,26 +390,17 @@ class PARSeq(_PARSeq, nn.Module):
 
 
 class PARSeqPostProcessor(_PARSeqPostProcessor):
-    """Post processor for PARSeq architecture
-
-    Args:
-        vocab: string containing the ordered sequence of supported characters
-    """
-
     def __call__(
         self,
         logits: torch.Tensor,
     ) -> list[tuple[str, float]]:
-        # compute pred with argmax for attention models
         out_idxs = logits.argmax(-1)
         preds_prob = torch.softmax(logits, -1).max(dim=-1)[0].detach().cpu().numpy()
 
-        # Manual decoding
         word_values = [
             "".join(self._embedding[idx] for idx in encoded_seq).split("<eos>")[0]
             for encoded_seq in out_idxs.detach().cpu().numpy()
         ]
-        # aggregate the character probabilities of each word up to the EOS token
         probs = [
             aggregate_confidence(preds_prob[i, : len(word)], self.confidence_aggregation)
             for i, word in enumerate(word_values)
@@ -539,7 +417,6 @@ def _parseq(
     ignore_keys: list[str] | None = None,
     **kwargs: Any,
 ) -> PARSeq:
-    # Patch the config
     _cfg = deepcopy(default_cfgs[arch])
     _cfg["vocab"] = kwargs.get("vocab", _cfg["vocab"])
     _cfg["input_shape"] = kwargs.get("input_shape", _cfg["input_shape"])
@@ -548,9 +425,7 @@ def _parseq(
     kwargs["vocab"] = _cfg["vocab"]
     kwargs["input_shape"] = _cfg["input_shape"]
 
-    # Feature extractor
     feat_extractor = IntermediateLayerGetter(
-        # NOTE: we don't use a pretrained backbone for non-rectangular patches to avoid the pos embed mismatch
         backbone_fn(False, input_shape=_cfg["input_shape"], patch_size=patch_size),  # type: ignore[call-arg]
         {layer: "features"},
     )
@@ -558,12 +433,8 @@ def _parseq(
     kwargs.pop("patch_size", None)
     kwargs.pop("pretrained_backbone", None)
 
-    # Build the model
     model = PARSeq(feat_extractor, cfg=_cfg, **kwargs)
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if _cfg["vocab"] != default_cfgs[arch]["vocab"] else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -571,22 +442,6 @@ def _parseq(
 
 
 def parseq(pretrained: bool = False, **kwargs: Any) -> PARSeq:
-    """PARSeq architecture from
-    `"Scene Text Recognition with Permuted Autoregressive Sequence Models" <https://arxiv.org/pdf/2207.06966>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import parseq
-    >>> model = parseq(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 32, 128))
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text recognition dataset
-        **kwargs: keyword arguments of the PARSeq architecture
-
-    Returns:
-        text recognition architecture
-    """
     return _parseq(
         "parseq",
         pretrained,

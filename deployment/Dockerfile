@@ -9,8 +9,8 @@ COPY runeocr runeocr
 COPY scripts scripts
 RUN pip install --no-cache-dir -e .
 
-# Bake the weights into the image: docker build --secret id=hf_token,env=HF_TOKEN ...
-RUN --mount=type=secret,id=hf_token HF_TOKEN="$(cat /run/secrets/hf_token)" python scripts/download_weights.py
+# Bake the weights into the image
+RUN python scripts/download_weights.py
 
 EXPOSE 8001
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \

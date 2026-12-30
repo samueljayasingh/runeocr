@@ -1,7 +1,3 @@
-
-
-
-
 import types
 from copy import deepcopy
 from typing import Any
@@ -44,34 +40,19 @@ def _vgg(
     _cfg["classes"] = kwargs["classes"]
     kwargs.pop("classes")
 
-    # Build the model
     model = tv_vgg.__dict__[tv_arch](**kwargs, weights=None)
-    # list the MaxPool2d
     pool_idcs = [idx for idx, m in enumerate(model.features) if isinstance(m, nn.MaxPool2d)]
-    # Replace their kernel with rectangular ones
     for idx in pool_idcs[-num_rect_pools:]:
         model.features[idx] = nn.MaxPool2d((2, 1))
-    # Patch average pool & classification head
     model.avgpool = nn.AdaptiveAvgPool2d((1, 1))
     model.classifier = nn.Linear(512, kwargs["num_classes"])
 
-    # monkeypatch the model to allow for loading pretrained parameters
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:  # noqa: D417
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
-    # Bind method to the instance
     model.from_pretrained = types.MethodType(from_pretrained, model)
 
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if kwargs["num_classes"] != len(default_cfgs[arch]["classes"]) else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -81,23 +62,6 @@ def _vgg(
 
 
 def vgg16_bn_r(pretrained: bool = False, **kwargs: Any) -> tv_vgg.VGG:
-    """VGG-16 architecture as described in `"Very Deep Convolutional Networks for Large-Scale Image Recognition"
-    <https://arxiv.org/pdf/1409.1556.pdf>`_, modified by adding batch normalization, rectangular pooling and a simpler
-    classification head.
-
-    >>> import torch
-    >>> from runeocr.engine.models import vgg16_bn_r
-    >>> model = vgg16_bn_r(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 512, 512), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on ImageNet
-        **kwargs: keyword arguments of the VGG architecture
-
-    Returns:
-        VGG feature extractor
-    """
     return _vgg(
         "vgg16_bn_r",
         pretrained,

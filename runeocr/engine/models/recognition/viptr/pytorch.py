@@ -1,7 +1,3 @@
-
-
-
-
 from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
@@ -34,13 +30,6 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class VIPTRPostProcessor(RecognitionPostProcessor):
-    """Postprocess raw prediction of the model (logits) to a list of words using CTC decoding
-
-    Args:
-        vocab: string containing the ordered sequence of supported characters
-        confidence_aggregation: aggregation method of the character probabilities into the word confidence
-    """
-
     def __init__(
         self,
         vocab: str,
@@ -55,27 +44,15 @@ class VIPTRPostProcessor(RecognitionPostProcessor):
         blank: int = 0,
         confidence_aggregation: ConfidenceAggregation = "min",
     ) -> list[tuple[str, float]]:
-        """Implements best path decoding as shown by Graves (Dissertation, p63), highly inspired from
-        <https://github.com/githubharald/CTCDecoder>`_.
-
-        Args:
-            logits: model output, shape: N x T x C
-            vocab: vocabulary to use
-            blank: index of blank label
-            confidence_aggregation: aggregation method of the character probabilities into the word confidence
-
-        Returns:
-            A list of tuples: (word, confidence)
-        """
+        # Implements best path decoding as shown by Graves (Dissertation, p63), highly inspired from
+        # <https://github.com/githubharald/CTCDecoder>`_.
         best_paths = logits.argmax(dim=-1).detach().cpu().numpy()
         probs = F.softmax(logits.float(), dim=-1).max(dim=-1).values.detach().cpu().numpy()
 
         results = []
         for path, path_probs in zip(best_paths, probs):
-            # Collapse the repeated labels: the probability of a character is the highest one within its run
             run_starts = np.flatnonzero(np.r_[True, path[1:] != path[:-1]])
             labels, label_probs = path[run_starts], np.maximum.reduceat(path_probs, run_starts)
-            # Remove the blanks
             is_char = labels != blank
             results.append((
                 decode_sequence(labels[is_char].tolist(), vocab),
@@ -85,17 +62,6 @@ class VIPTRPostProcessor(RecognitionPostProcessor):
         return results
 
     def __call__(self, logits: torch.Tensor) -> list[tuple[str, float]]:
-        """Performs decoding of raw output with CTC and decoding of CTC predictions
-        with label_to_idx mapping dictionary
-
-        Args:
-            logits: raw output of the model, shape (N, C + 1, seq_len)
-
-        Returns:
-            A tuple of 2 lists: a list of str (words) and a list of float (probs)
-
-        """
-        # Decode CTC
         return self.ctc_best_path(
             logits=logits,
             vocab=self.vocab,
@@ -105,18 +71,6 @@ class VIPTRPostProcessor(RecognitionPostProcessor):
 
 
 class VIPTR(RecognitionModel, nn.Module):
-    """Implements a VIPTR architecture as described in `"A Vision Permutable Extractor for Fast and Efficient
-    Scene Text Recognition" <https://arxiv.org/abs/2401.10110>`_.
-
-    Args:
-        feature_extractor: the backbone serving as feature extractor
-        vocab: vocabulary used for encoding
-        input_shape: input shape of the image
-        exportable: onnx exportable returns only logits
-        cfg: configuration dictionary
-        confidence_aggregation: aggregation method of the character probabilities into the word confidence
-    """
-
     def __init__(
         self,
         feature_extractor: nn.Module,
@@ -138,10 +92,9 @@ class VIPTR(RecognitionModel, nn.Module):
             embedding_units = self.feat_extractor(torch.zeros((1, *input_shape)))["features"].shape[-1]
 
         self.postprocessor = VIPTRPostProcessor(vocab=self.vocab, confidence_aggregation=confidence_aggregation)
-        self.head = nn.Linear(embedding_units, len(self.vocab) + 1)  # +1 for PAD
+        self.head = nn.Linear(embedding_units, len(self.vocab) + 1)
 
         for n, m in self.named_modules():
-            # Don't override the initialization of the backbone
             if n.startswith("feat_extractor."):
                 continue
             if isinstance(m, nn.Linear):
@@ -150,12 +103,6 @@ class VIPTR(RecognitionModel, nn.Module):
                     nn.init.zeros_(m.bias)
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
     def forward(
@@ -173,7 +120,7 @@ class VIPTR(RecognitionModel, nn.Module):
         if self.training and target is None:
             raise ValueError("Need to provide labels during training")
 
-        features = self.feat_extractor(x)["features"]  # (B, max_len, embed_dim)
+        features = self.feat_extractor(x)["features"]
         B, N, E = features.size()
         logits = self.head(features).view(B, N, len(self.vocab) + 1)
 
@@ -188,12 +135,10 @@ class VIPTR(RecognitionModel, nn.Module):
             out["out_map"] = decoded_features
 
         if target is None or return_preds:
-            # Disable for torch.compile compatibility
             @torch.compiler.disable
             def _postprocess(decoded_features: torch.Tensor) -> list[tuple[str, float]]:
                 return self.postprocessor(decoded_features)
 
-            # Post-process boxes
             out["preds"] = _postprocess(decoded_features)
 
         if target is not None:
@@ -208,20 +153,8 @@ class VIPTR(RecognitionModel, nn.Module):
         seq_len: torch.Tensor,
         blank_idx: int = 0,
     ) -> torch.Tensor:
-        """Compute CTC loss for the model.
-
-        Args:
-            model_output: predicted logits of the model
-            gt: ground truth tensor
-            seq_len: sequence lengths of the ground truth
-            blank_idx: index of the blank label
-
-        Returns:
-            The loss of the model on the batch
-        """
         batch_len = model_output.shape[0]
         input_length = model_output.shape[1] * torch.ones(size=(batch_len,), dtype=torch.int32)
-        # N x T x C -> T x N x C
         logits = model_output.permute(1, 0, 2)
         probs = F.log_softmax(logits, dim=-1)
         ctc_loss = F.ctc_loss(
@@ -247,12 +180,10 @@ def _viptr(
 ) -> VIPTR:
     pretrained_backbone = pretrained_backbone and not pretrained
 
-    # Patch the config
     _cfg = deepcopy(default_cfgs[arch])
     _cfg["vocab"] = kwargs.get("vocab", _cfg["vocab"])
     _cfg["input_shape"] = kwargs.get("input_shape", _cfg["input_shape"])
 
-    # Feature extractor
     feat_extractor = IntermediateLayerGetter(
         backbone_fn(pretrained_backbone, input_shape=_cfg["input_shape"]),  # type: ignore[call-arg]
         {layer: "features"},
@@ -263,10 +194,7 @@ def _viptr(
 
     model = VIPTR(feat_extractor, cfg=_cfg, **kwargs)
 
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if _cfg["vocab"] != default_cfgs[arch]["vocab"] else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -274,22 +202,6 @@ def _viptr(
 
 
 def viptr_tiny(pretrained: bool = False, **kwargs: Any) -> VIPTR:
-    """VIPTR-Tiny as described in `"A Vision Permutable Extractor for Fast and Efficient Scene Text Recognition"
-    <https://arxiv.org/abs/2401.10110>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import viptr_tiny
-    >>> model = viptr_tiny(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 32, 128))
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text recognition dataset
-        **kwargs: keyword arguments of the VIPTR architecture
-
-    Returns:
-        VIPTR: a VIPTR model instance
-    """
     return _viptr(
         "viptr_tiny",
         pretrained,

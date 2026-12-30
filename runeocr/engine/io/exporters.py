@@ -1,7 +1,3 @@
-
-
-
-
 import re
 from html import escape as _html_escape
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, cast
@@ -39,18 +35,9 @@ def _export_as(exporters: dict[str, Any], format: str, **kwargs: Any) -> Any:
 
 
 def to_json_safe(value: Any) -> Any:
-    """Recursively convert NumPy containers and scalars into built-in Python types.
-
-    Args:
-        value: any exported value
-
-    Returns:
-        the same value with every NumPy array converted to nested tuples and every NumPy scalar to its
-        Python equivalent
-    """
     if isinstance(value, np.ndarray):
         return value.item() if value.ndim == 0 else tuple(to_json_safe(item) for item in value)
-    if isinstance(value, np.generic):  # np.float32, np.int64, np.bool_, ...
+    if isinstance(value, np.generic):
         return value.item()
     if isinstance(value, dict):
         return {str(key): to_json_safe(item) for key, item in value.items()}
@@ -62,10 +49,8 @@ def to_json_safe(value: Any) -> Any:
 
 
 _LIST_LABELS = {"list_item"}
-# Characters / line markers that carry a structural meaning and are escaped to preserve the raw OCR text
 _MD_SPECIAL_CHARS = "\\`*_[]|#<>"
 _MD_LINE_MARKERS = "-+>#=`"
-# Ordered list marker at the start of a line, e.g. "3." or "3)"
 _MD_ORDERED_MARKER = re.compile(r"^(\s*\d{1,9})([.)])(?=\s|$)")
 _ADOC_SPECIAL_CHARS = "\\`*_#^~|+{}<>"
 _ADOC_LINE_MARKERS = "=*.-/+"
@@ -77,10 +62,6 @@ def _covering_region_indices(
     min_coverage: float = 0.5,
     region_labels: list[str] | None = None,
 ) -> list[int]:
-    """Return the index of the layout region each geometry is assigned to (-1 for none)
-
-    Same criterion as :func:`runeocr.engine.models.reading_order.assign_layout_labels`, on geometries in the same frame.
-    """
     from runeocr.engine.models.reading_order.base import _covering_regions, _to_boxes
 
     if len(region_geoms) == 0 or len(geoms) == 0:
@@ -89,7 +70,6 @@ def _covering_region_indices(
 
 
 def _merge_overlapping_regions(elt_regions: list[int], region_geoms: list[Any], region_labels: list[str]) -> list[int]:
-    """Map the layout region of each element (-1 for none) to its group of overlapping regions of the same label"""
     from runeocr.engine.models.reading_order.base import _region_groups, _to_boxes
 
     if len(region_geoms) < 2:
@@ -99,20 +79,17 @@ def _merge_overlapping_regions(elt_regions: list[int], region_geoms: list[Any], 
 
 
 def _is_atomic(element: Any) -> bool:
-    """Whether a reading-order element is an item of its own (a table, a formula or a figure), not a text line"""
     from runeocr.engine.io.elements import Formula, LayoutElement, Table
 
     return isinstance(element, (Table, Formula, LayoutElement))
 
 
 def _xyxy(geometry: Any) -> tuple[float, float, float, float]:
-    """Return the enclosing box (xmin, ymin, xmax, ymax) of a box or a polygon"""
     pts = np.asarray(geometry, dtype=np.float64).reshape(-1, 2)
     return float(pts[:, 0].min()), float(pts[:, 1].min()), float(pts[:, 0].max()), float(pts[:, 1].max())
 
 
 def _join_caption_lines(lines: list[str]) -> str:
-    """Join the lines of a caption, mending the words hyphenated at a line break ("dif-" + "ferent")"""
     text = ""
     for line in (line.strip() for line in lines):
         if not line:
@@ -126,12 +103,6 @@ def _join_caption_lines(lines: list[str]) -> str:
 
 
 def _reading_order_signature(page: "Page", direction: str) -> tuple[Any, ...]:
-    """Return a cheap fingerprint of a page, used to invalidate the reading-order cache
-
-    It covers the direction and the identity of the blocks (with their line count), tables, formulas and layout
-    regions.
-    In-place edits of the words of a line are not detected: drop `_reading_order_cache` after such edits.
-    """
     return (
         direction,
         tuple((id(block), len(block.lines)) for block in page.blocks),
@@ -142,7 +113,6 @@ def _reading_order_signature(page: "Page", direction: str) -> tuple[Any, ...]:
 
 
 def _store_reading_order(page: "Page", signature: tuple[Any, ...], result: tuple[Any, ...]) -> None:
-    """Memoize a reading-order result on the page, ignoring pages that reject attribute assignment."""
     try:
         page._reading_order_cache = (signature, result)  # type: ignore[attr-defined]
     except AttributeError:  # pragma: no cover
@@ -152,19 +122,6 @@ def _store_reading_order(page: "Page", signature: tuple[Any, ...], result: tuple
 def page_reading_order(
     page: "Page", direction: str = "auto", include_figures: bool = False
 ) -> tuple[list[Any], list[str | None], str]:
-    """Linearize the content of a page (blocks, tables, formulas and optionally figures) in reading order
-
-    The result is cached on the page, so a page exported to several formats is ordered once. The figures always take
-    part in the ordering, `include_figures` only controls whether they are returned.
-
-    Args:
-        page: the page to linearize
-        direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-        include_figures: whether to return the figure regions too
-
-    Returns:
-        the ordered items, their layout label (None without layout) and the effective reading direction
-    """
     from runeocr.engine.models.reading_order import ReadingOrderPredictor, deskew_reading_geometries, resolve_reading_segments
 
     signature = _reading_order_signature(page, direction)
@@ -179,13 +136,10 @@ def page_reading_order(
     direction = ReadingOrderPredictor(direction=direction).resolve_direction(
         [word.value for word in words], language=language
     )
-    # Lines, tables and figures (as floats) and formulas (in the text flow) are ordered together
     elements: list[Any] = [*lines, *page.tables, *getattr(page, "formulas", []), *picture_regions(page)]
     items: list[Any] = []
     labels: list[str | None] = []
     if len(elements) > 0:
-        # De-skew once so labeling, ordering and region grouping share the same upright frame; the page angle is
-        # estimated from the word polygons, which carry the detection model's true orientation
         elt_geoms, region_geoms = deskew_reading_geometries(
             [elt.geometry for elt in elements],
             [region.geometry for region in page.layout],
@@ -211,12 +165,6 @@ def page_reading_order(
 def _element_labels(
     page: "Page", elements: list[Any], elt_geoms: list[Any], elt_regions: list[int], region_geoms: list[Any]
 ) -> list[str | None]:
-    """Return the layout label of each element: the label of its layout region (None for none), 'Table' for a table,
-    'Formula' for a formula
-
-    A figure takes its own type, unless it lies in page furniture (e.g. a logo in the page header): it is then read with
-    the furniture, along with its text.
-    """
     from runeocr.engine.io.elements import Formula, LayoutElement, Table
     from runeocr.engine.models.reading_order import layout_label_role
     from runeocr.engine.models.reading_order.base import _FURNITURE_ROLES
@@ -229,7 +177,7 @@ def _element_labels(
         [elt_geoms[idx] for idx in figures], [region_geoms[reg] for reg in furniture]
     )
     region_index = {id(region): reg for reg, region in enumerate(page.layout)}
-    furniture_of_figure: dict[int, str] = {}  # figure region index -> label of the furniture holding it
+    furniture_of_figure: dict[int, str] = {}
     for idx, reg in zip(figures, in_furniture):
         labels[idx] = region_labels[furniture[reg]] if reg >= 0 else elements[idx].type
         if reg >= 0:
@@ -245,8 +193,6 @@ def _element_labels(
 
 
 def _order_label(element: Any, label: str | None) -> str | None:
-    """Return the label used to order an element: a text line in a table or figure region keeps the label of its
-    region, but is grouped into paragraphs like regular text"""
     from runeocr.engine.io.elements import LayoutElement, Table
     from runeocr.engine.models.reading_order import layout_label_role
     from runeocr.engine.models.reading_order.base import _float_text_label
@@ -259,11 +205,6 @@ def _order_label(element: Any, label: str | None) -> str | None:
 def _column_voters(
     elements: list[Any], elt_geoms: list[Any], elt_regions: list[int], region_geoms: list[Any], region_labels: list[str]
 ) -> list[bool]:
-    """Return the elements voting in the multi-column detection
-
-    Page-wide figures and tables do not vote, nor do the text lines of a page-wide table region: its cells (e.g. the
-    amounts of a receipt detected as a table) would read as columns.
-    """
     from runeocr.engine.io.elements import LayoutElement, Table
     from runeocr.engine.models.reading_order import normalize_layout_label
     from runeocr.engine.models.reading_order.base import _to_boxes
@@ -285,18 +226,13 @@ def _column_voters(
 def _segments_to_items(
     page: "Page", elements: list[Any], segments: list[list[int]], elt_labels: list[str | None], elt_regions: list[int]
 ) -> tuple[list[Any], list[str | None]]:
-    """Turn reading-ordered segments of elements into page items: one block per paragraph, one block per list item
-    (a list item wrapped over several lines is one block), tables, formulas and figures as they are
-
-    The artefacts of a block follow its first line; those of blocks without lines go to the last block.
-    """
     from runeocr.engine.io.elements import Formula, Table
     from runeocr.engine.models.reading_order import normalize_layout_label
 
     artefacts = _ArtefactClaims(page.blocks)
     items: list[Any] = []
     labels: list[str | None] = []
-    list_region: int | None = None  # region of the list item being built
+    list_region: int | None = None
     for run in (run for segment in segments for run in _float_runs(elements, segment)):
         first, label = elements[run[0]], elt_labels[run[0]]
         if _is_atomic(first):
@@ -304,7 +240,6 @@ def _segments_to_items(
             labels.append("Table" if isinstance(first, Table) else "Formula" if isinstance(first, Formula) else label)
             list_region = None
         elif normalize_layout_label(label) in _LIST_LABELS:
-            # One bullet per list-item region: consecutive lines of the same region are a single bullet
             for idx in run:
                 region = elt_regions[idx]
                 if region != -1 and region == list_region:
@@ -322,18 +257,11 @@ def _segments_to_items(
 
 
 class _ArtefactClaims:
-    """Hand the artefacts of the page blocks over to the blocks built in reading order
-
-    Args:
-        blocks: the blocks of the page
-    """
-
     def __init__(self, blocks: list[Any]) -> None:
         self.owner = {id(line): idx for idx, block in enumerate(blocks) for line in block.lines}
         self.pending = {idx: list(block.artefacts) for idx, block in enumerate(blocks) if block.artefacts}
 
     def block(self, lines: list[Any], artefacts: list[Any] | None = None) -> Any:
-        """Build a block, which claims the artefacts of the blocks its lines come from (unless already claimed)"""
         from runeocr.engine.io.elements import Block
 
         claimed = list(artefacts or [])
@@ -344,7 +272,6 @@ class _ArtefactClaims:
         return Block(lines=lines, artefacts=claimed)
 
     def attach_leftovers(self, items: list[Any]) -> None:
-        """Attach the artefacts of blocks without any line to the last block, so they stay on the page"""
         from runeocr.engine.io.elements import Block
 
         leftover = [artefact for artefacts in self.pending.values() for artefact in artefacts]
@@ -354,7 +281,6 @@ class _ArtefactClaims:
 
 
 def _float_runs(elements: list[Any], segment: list[int]) -> list[list[int]]:
-    """Split the tables, formulas and figures out of a segment (a figure in page furniture can share one)"""
     runs: list[list[int]] = []
     for idx in segment:
         is_atomic = _is_atomic(elements[idx])
@@ -368,7 +294,6 @@ def _float_runs(elements: list[Any], segment: list[int]) -> list[list[int]]:
 def _select_items(
     items: list[Any], labels: list[str | None], direction: str, include_figures: bool
 ) -> tuple[list[Any], list[str | None], str]:
-    """Drop the figures from a linearization, unless requested"""
     from runeocr.engine.io.elements import LayoutElement
 
     if include_figures:
@@ -378,13 +303,6 @@ def _select_items(
 
 
 def _line_render_direction(line: "Line", page_direction: str, auto: bool) -> str:
-    """Resolve the direction used to order the words of a line.
-
-    For vertical pages the words are always read top to bottom. For horizontal pages, when the page direction
-    was inferred automatically, the base direction of each line is detected from its own text so that an
-    embedded left-to-right run (e.g. a Latin quotation on an Arabic page) keeps its natural word order; when
-    the direction is set explicitly, it is applied uniformly to every line.
-    """
     if page_direction in ("ttb-rtl", "ttb-ltr") or not auto or len(line.words) <= 1:
         return page_direction
     from runeocr.engine.models.reading_order import detect_text_direction
@@ -393,16 +311,6 @@ def _line_render_direction(line: "Line", page_direction: str, auto: bool) -> str
 
 
 def ordered_line_words(line: "Line", direction: str = "ltr", auto: bool = False) -> list[Any]:
-    """Return the words of a line in reading order.
-
-    Args:
-        line: the line whose words should be ordered
-        direction: the reading direction resolved for the page
-        auto: whether the page direction was inferred (each line then gets its own base direction)
-
-    Returns:
-        the words of the line, ordered logically
-    """
     direction = _line_render_direction(line, direction, auto)
     if direction in ("ttb-rtl", "ttb-ltr"):
         return sorted(line.words, key=lambda word: float(np.asarray(word.geometry, dtype=np.float64)[..., 1].mean()))
@@ -412,16 +320,6 @@ def ordered_line_words(line: "Line", direction: str = "ltr", auto: bool = False)
 
 
 def predictions_in_reading_order(page: "KIEPage", predictions: list[Any], direction: str = "auto") -> list[Any]:
-    """Sort the predictions of a single KIE detection class in reading order.
-
-    Args:
-        page: the KIE page the predictions belong to (used for its dimensions and detected language)
-        predictions: the predictions of one detection class
-        direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-
-    Returns:
-        the predictions, ordered logically
-    """
     from runeocr.engine.models.reading_order import ReadingOrderPredictor
 
     if len(predictions) < 2:
@@ -437,28 +335,17 @@ def predictions_in_reading_order(page: "KIEPage", predictions: list[Any], direct
 
 
 class _FigurePlan(NamedTuple):
-    """Figures of a page to export, by item index"""
-
-    markup: dict[int, str]  # figure markup
-    captions: set[int]  # captions rendered with their figure
-    hidden: set[int]  # text left out of the export
+    markup: dict[int, str]
+    captions: set[int]
+    hidden: set[int]
 
 
 class _PageFigures:
-    """The figures of a linearized page, in the upright frame of the reading order
-
-    Args:
-        page: the page
-        items: the linearized page content, figures included
-        labels: the layout label of each item
-    """
-
     def __init__(self, page: "Page", items: list[Any], labels: list[str | None]) -> None:
         from runeocr.engine.io.elements import Block
         from runeocr.engine.models.reading_order import deskew_reading_geometries
 
         self.items, self.labels = items, labels
-        # Same upright frame as the reading order, for the items and the lines of the blocks
         block_lines = [(idx, line) for idx, item in enumerate(items) if isinstance(item, Block) for line in item.lines]
         upright, upright_regions = deskew_reading_geometries(
             [item.geometry for item in items] + [line.geometry for _, line in block_lines],
@@ -475,23 +362,16 @@ class _PageFigures:
         )
 
     def in_furniture(self, fig: int) -> bool:
-        """Whether a figure is read with the page furniture"""
         from runeocr.engine.models.reading_order import layout_label_role
         from runeocr.engine.models.reading_order.base import _FURNITURE_ROLES
 
         return layout_label_role(self.labels[fig]) in _FURNITURE_ROLES
 
     def without_furniture(self, figs: list[int]) -> tuple[list[int], set[int]]:
-        """Leave out the figures read with the page furniture
-
-        Returns:
-            the other figures, and the text of the figures left out
-        """
         furniture = [fig for fig in figs if self.in_furniture(fig)]
         return [fig for fig in figs if fig not in furniture], {text for fig in furniture for text in self.text_of(fig)}
 
     def _inside(self, idx: int, fig: int) -> bool:
-        """Whether each line of a block lies in a figure, by at least half of its area"""
         target = self.boxes[fig]
 
         def _coverage(box: tuple[float, ...]) -> float:
@@ -513,7 +393,6 @@ class _PageFigures:
         return self._is_block(idx) and normalize_layout_label(self.labels[idx]) == "caption"
 
     def text_of(self, fig: int) -> set[int]:
-        """The blocks inside a figure and labeled as part of it (or as furniture, for a figure in furniture)"""
         from runeocr.engine.models.reading_order import layout_label_role
         from runeocr.engine.models.reading_order.base import _FURNITURE_ROLES
 
@@ -530,7 +409,6 @@ class _PageFigures:
         }
 
     def _caption_run(self, start: int) -> tuple[int, ...]:
-        """The caption blocks of the caption region of a block (a caption region can span several blocks)"""
         if self.region_of[start] == -1:
             return (start,)
         return tuple(
@@ -546,7 +424,6 @@ class _PageFigures:
         return _caption_distance(run_box, self.boxes[target])
 
     def _table_without_caption(self, idx: int, run: tuple[int, ...]) -> bool:
-        """Whether a table stands next to a caption run, without its own caption on its other side"""
         from runeocr.engine.io.elements import Table
 
         if not (0 <= idx < len(self.items) and isinstance(self.items[idx], Table)):
@@ -554,15 +431,6 @@ class _PageFigures:
         return not self._is_caption(idx + 1 if idx > run[-1] else idx - 1)
 
     def captions(self, figures: list[int]) -> dict[int, tuple[int, ...]]:
-        """Pair figures and captions: each caption read right before a figure, or right after the text inside it, goes
-        to its closest float (a table without caption competes for it), and each figure keeps its closest caption
-
-        Args:
-            figures: the figures to caption
-
-        Returns:
-            the caption blocks of each captioned figure
-        """
         claims: dict[tuple[int, ...], list[int]] = {}
         for fig in figures:
             after = fig + 1
@@ -584,77 +452,49 @@ class _PageFigures:
 
 
 class _PageTextExporter:
-    """Shared logic of the reading-order-aware text exporters
-
-    Subclasses define the format specifics: headings, bullets, escaping, line finalization, tables and figures.
-    """
-
     headings: ClassVar[dict[str, str]] = {}
     bullet: ClassVar[str] = "- "
     block_break: ClassVar[str] = "\n\n"
     page_break: ClassVar[str] = "\n\n"
-    # Whether the format can render figures
     supports_figures: ClassVar[bool] = False
-    # Rendered for a figure without pixels
     figure_placeholder: ClassVar[str] = ""
 
     def escape_text(self, text: str) -> str:
-        """Escape the characters carrying a structural meaning in the target format"""
         return text
 
     def finalize_line(self, line: str) -> str:
-        """Neutralize the block-level markers a line must not start with in the target format"""
         return line
 
     def render_table(self, table: "Table", escape: bool = True) -> str:
-        """Render a recognized table in the target format"""
         raise NotImplementedError
 
     def render_formula(self, formula: "Formula", escape: bool = True) -> str:
-        """Render a recognized formula in the target format (its LaTeX source is never escaped as text)"""
         return formula.value
 
     def render_figure(self, source: str | None, caption: str | None = None, escape: bool = True) -> str:
-        """Render a figure in the target format
-
-        Args:
-            source: the image source (data URI or relative path), None to render the placeholder
-            caption: the unescaped caption of the figure, if any
-            escape: whether to escape the characters carrying a structural meaning
-
-        Returns:
-            the figure markup
-        """
         return self.figure_placeholder
 
     def render_heading(self, norm_label: str, lines: list[str], escape: bool = True) -> str:
-        """Render a heading in the target format"""
         return self.headings[norm_label] + " ".join(lines)
 
     def render_list_item(self, lines: list[str], escape: bool = True) -> str:
-        """Render a list item in the target format"""
         text = " ".join(lines)
         return self.bullet + (self.finalize_line(text) if escape else text)
 
     def render_list(self, items: list[str]) -> str:
-        """Render a list from its rendered items in the target format"""
         return "\n".join(items)
 
     def render_paragraph(self, lines: list[str], escape: bool = True) -> str:
-        """Render a paragraph in the target format"""
         return "\n".join(self.finalize_line(line) if escape else line for line in lines)
 
     def class_header(self, class_name: str, escape: bool = True) -> str:
-        """Render the header of a detection class in a KIE export"""
         raise NotImplementedError
 
     def _line_text(self, line: "Line", direction: str, escape: bool) -> str:
-        """Render the text of a line, ordering the words according to the reading direction."""
         text = " ".join(word.render() for word in ordered_line_words(line, direction))
         return self.escape_text(text) if escape else text
 
     def _block_lines(self, block: "Block", direction: str, escape: bool, auto: bool) -> list[str]:
-        """Render the non-empty lines of a block"""
         lines = [self._line_text(line, _line_render_direction(line, direction, auto), escape) for line in block.lines]
         return [line for line in lines if line.strip()]
 
@@ -669,21 +509,6 @@ class _PageTextExporter:
         auto: bool,
         include_furniture: bool = True,
     ) -> "_FigurePlan":
-        """Render the figures of a page, with their caption when they carry their pixels
-
-        Args:
-            page: the page to export
-            items: the linearized page content, figures included
-            labels: the layout label of each item
-            encoder: the figure encoder
-            direction: the effective reading direction
-            escape: whether to escape the characters carrying a structural meaning
-            auto: whether the reading direction was detected automatically
-            include_furniture: whether page headers, page footers and footnotes are exported
-
-        Returns:
-            the figure markup, the captions rendered with their figure and the text to leave out
-        """
         from runeocr.engine.io.elements import LayoutElement
 
         figure_idcs = [idx for idx, item in enumerate(items) if isinstance(item, LayoutElement)]
@@ -694,13 +519,11 @@ class _PageTextExporter:
         figures = _PageFigures(page, items, labels)
         hidden: set[int] = set()
         if not include_furniture:
-            # Figures read with the page furniture are left out with it, along with their text
             figure_idcs, hidden = figures.without_furniture(figure_idcs)
         if not render or not figure_idcs:
             return _FigurePlan({}, set(), hidden)
 
         sources = {idx: encoder.source(page, items[idx], rank) for rank, idx in enumerate(figure_idcs, start=1)}
-        # Only a figure exported with its pixels makes its text redundant, and takes a caption as alternative text
         shown = [idx for idx in figure_idcs if sources[idx] is not None]
         hidden |= {text for idx in shown for text in figures.text_of(idx)}
         captions = figures.captions(shown)
@@ -714,7 +537,6 @@ class _PageTextExporter:
         return _FigurePlan(markup, consumed, hidden)
 
     def _caption_text(self, blocks: list[Any], direction: str, auto: bool) -> str | None:
-        """Join the lines of the caption blocks of a figure into one caption (None without any text)"""
         lines = [line for block in blocks for line in self._block_lines(block, direction, False, auto)]
         return _join_caption_lines(lines) or None
 
@@ -727,20 +549,6 @@ class _PageTextExporter:
         block_break: str | None = None,
         images: "str | FigureEncoder | None" = "placeholder",
     ) -> str:
-        """Export a page, with its content sorted in reading order.
-
-        Args:
-            page: the page to export
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            escape: whether the characters or markers carrying a structural meaning should be neutralized
-            include_furniture: whether page headers, page footers and footnotes should be included
-            block_break: the string inserted between two blocks (the format-specific default when None)
-            images: how to render the figures: 'none', 'placeholder', 'embedded', or a
-                :class:`~runeocr.engine.io.FigureEncoder` (required for 'referenced')
-
-        Returns:
-            the exported page as a string
-        """
         from runeocr.engine.io.elements import Formula, LayoutElement, Table
         from runeocr.engine.models.reading_order import layout_label_role, normalize_layout_label
         from runeocr.engine.models.reading_order.base import _FURNITURE_ROLES
@@ -784,14 +592,12 @@ class _PageTextExporter:
                 continue
             norm_label = normalize_layout_label(label)
             if layout_label_role(label) == "float":
-                # Text of a table or figure region without structure: one paragraph per row
                 _flush_list()
                 parts.extend(self.render_paragraph([line], escape) for line in item_lines)
             elif norm_label in self.headings:
                 _flush_list()
                 parts.append(self.render_heading(norm_label, item_lines, escape))
             elif norm_label in _LIST_LABELS:
-                # A list item (possibly wrapped over several lines) renders as a single bullet
                 list_group.append(self.render_list_item(item_lines, escape))
             else:
                 _flush_list()
@@ -800,16 +606,6 @@ class _PageTextExporter:
         return (self.block_break if block_break is None else block_break).join(parts)
 
     def export_kie_page(self, page: "KIEPage", direction: str = "auto", escape: bool = True) -> str:
-        """Export a KIE page, with the predictions of each class sorted in reading order.
-
-        Args:
-            page: the KIE page to export
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            escape: whether the characters or markers carrying a structural meaning should be neutralized
-
-        Returns:
-            the exported page as a string, with one section per detection class
-        """
         parts: list[str] = []
         for class_name, predictions in page.predictions.items():
             if len(predictions) == 0:
@@ -822,16 +618,6 @@ class _PageTextExporter:
         return "\n\n".join(parts)
 
     def export_document(self, document: Any, page_break: str | None = None, **kwargs: Any) -> str:
-        """Export a document page by page.
-
-        Args:
-            document: the document to export
-            page_break: the string inserted between two pages (a format-specific default when None)
-            **kwargs: additional keyword arguments passed to the page export
-
-        Returns:
-            the exported document as a string
-        """
         from runeocr.engine.io.elements import KIEPage
 
         page_break = self.page_break if page_break is None else page_break
@@ -842,19 +628,12 @@ class _PageTextExporter:
 
 
 class TextExporter(_PageTextExporter):
-    """Export OCR results to plain text, with the content sorted in reading order.
-
-    >>> from runeocr.engine.io import TextExporter
-    >>> text = TextExporter().export_page(page)
-    """
-
     headings: ClassVar[dict[str, str]] = {}
     bullet: ClassVar[str] = ""
     block_break: ClassVar[str] = "\n\n"
     page_break: ClassVar[str] = "\n\n\n\n"
 
     def render_table(self, table: "Table", escape: bool = True) -> str:
-        """Render a table as tab-separated values, one line per row"""
         return table.render()
 
     def class_header(self, class_name: str, escape: bool = True) -> str:
@@ -862,12 +641,6 @@ class TextExporter(_PageTextExporter):
 
 
 class MarkdownExporter(_PageTextExporter):
-    """Export OCR results to Markdown, with the content sorted in reading order.
-
-    >>> from runeocr.engine.io import MarkdownExporter
-    >>> markdown = MarkdownExporter().export_page(page)
-    """
-
     headings: ClassVar[dict[str, str]] = {"title": "# ", "section_header": "## "}
     bullet: ClassVar[str] = "- "
     page_break: ClassVar[str] = "\n\n---\n\n"
@@ -881,11 +654,9 @@ class MarkdownExporter(_PageTextExporter):
         stripped = line.lstrip()
         if stripped and stripped[0] in _MD_LINE_MARKERS:
             return f"\\{line}" if line[0] != "\\" else line
-        # Escape the list delimiter: a backslash before a digit is not a Markdown escape
         return _MD_ORDERED_MARKER.sub(r"\1\\\2", line)
 
     def render_table(self, table: "Table", escape: bool = True) -> str:
-        """Render a table as a GitHub-flavored Markdown table (first row used as header)"""
         grid = table.to_grid()
         if len(grid) == 0 or len(grid[0]) == 0:
             return ""
@@ -899,15 +670,12 @@ class MarkdownExporter(_PageTextExporter):
         return "\n".join([rows[0], separator, *rows[1:]])
 
     def render_formula(self, formula: "Formula", escape: bool = True) -> str:
-        """Render a formula as display math: `$$`, the LaTeX source and `$$` on their own lines"""
         return f"$$\n{formula.value}\n$$" if formula.value else ""
 
     def render_figure(self, source: str | None, caption: str | None = None, escape: bool = True) -> str:
-        """Render a figure as an image, with its caption as alt text and as a visible italic line below"""
         if source is None:
             return self.figure_placeholder
         caption = caption or ""
-        # The link label delimiters are escaped in any case
         if escape:
             alt = self.escape_text(caption)
         else:
@@ -922,12 +690,6 @@ class MarkdownExporter(_PageTextExporter):
 
 
 class AsciiDocExporter(_PageTextExporter):
-    """Export OCR results to AsciiDoc, with the content sorted in reading order.
-
-    >>> from runeocr.engine.io import AsciiDocExporter
-    >>> asciidoc = AsciiDocExporter().export_page(page)
-    """
-
     headings: ClassVar[dict[str, str]] = {"title": "== ", "section_header": "=== "}
     bullet: ClassVar[str] = "* "
     page_break: ClassVar[str] = "\n\n<<<\n\n"
@@ -944,7 +706,6 @@ class AsciiDocExporter(_PageTextExporter):
         return line
 
     def render_table(self, table: "Table", escape: bool = True) -> str:
-        """Render a table as an AsciiDoc table (first row used as header)"""
         grid = table.to_grid()
         if len(grid) == 0 or len(grid[0]) == 0:
             return ""
@@ -958,23 +719,19 @@ class AsciiDocExporter(_PageTextExporter):
         return "\n".join(["|===", _row(grid[0]), "", *[_row(row) for row in grid[1:]], "|==="])
 
     def render_formula(self, formula: "Formula", escape: bool = True) -> str:
-        """Render a formula as a `latexmath` passthrough block"""
         return f"[latexmath]\n++++\n{formula.value}\n++++" if formula.value else ""
 
     def render_figure(self, source: str | None, caption: str | None = None, escape: bool = True) -> str:
-        """Render a figure as a block image macro, titled with its caption"""
         if source is None:
             return self.figure_placeholder
         if not caption:
             return f"image::{source}[]"
         title = self.escape_text(caption) if escape else caption
-        if title.startswith("."):  # would open a literal block
+        if title.startswith("."):
             title = "{empty}" + title
-        # Quoted, so that commas do not split the alt text into several attributes
         alt = caption.replace('"', '\\"')
-        if escape:  # attribute references are also substituted in attribute values
+        if escape:
             alt = alt.replace("{", "\\{").replace("}", "\\}")
-        # The detected caption carries its own label (e.g. "Figure 3:"): disable the automatic "Figure N." prefix
         return f'[caption=""]\n.{title}\nimage::{source}["{alt}"]'
 
     def class_header(self, class_name: str, escape: bool = True) -> str:
@@ -982,22 +739,6 @@ class AsciiDocExporter(_PageTextExporter):
 
 
 class HTMLExporter(_PageTextExporter):
-    """Export OCR results to semantic HTML, with the content sorted in reading order.
-
-    Headings map to `<h1>`/`<h2>`, list items to `<ul><li>`, recognized tables to `<table>`, recognized formulas to
-    `<div class="formula">` holding `$$...$$` display math (rendered by MathJax or KaTeX auto-render) and
-    paragraphs to `<p>` (with `<br>` between the visual lines of a paragraph). The output is a
-    fragment, not a full document: it carries no doctype, `<html>` or charset declaration.
-
-    .. warning::
-        The recognized text is HTML-escaped by default. Passing ``escape=False`` interpolates the OCR
-        output into the markup verbatim, so a document containing markup yields active HTML.
-        Only disable escaping for output that is never rendered in a browser.
-
-    >>> from runeocr.engine.io import HTMLExporter
-    >>> html = HTMLExporter().export_page(page)
-    """
-
     headings: ClassVar[dict[str, str]] = {"title": "h1", "section_header": "h2"}
     block_break: ClassVar[str] = "\n"
     page_break: ClassVar[str] = "\n<hr>\n"
@@ -1021,7 +762,6 @@ class HTMLExporter(_PageTextExporter):
         return "<p>" + "<br>\n".join(lines) + "</p>"
 
     def render_figure(self, source: str | None, caption: str | None = None, escape: bool = True) -> str:
-        """Render a figure as a `<figure>` element, with its caption as `<figcaption>`"""
         if source is None:
             return self.figure_placeholder
         alt = _html_escape(caption or "", quote=True)
@@ -1029,24 +769,18 @@ class HTMLExporter(_PageTextExporter):
         return f'<figure><img src="{_html_escape(source, quote=True)}" alt="{alt}">{figcaption}</figure>'
 
     def render_formula(self, formula: "Formula", escape: bool = True) -> str:
-        """Render a formula as `$$...$$` display math in a `<div class="formula">`"""
         if not formula.value:
             return ""
         return f'<div class="formula">$${self.escape_text(formula.value) if escape else formula.value}$$</div>'
 
     def render_table(self, table: "Table", escape: bool = True) -> str:
-        """Render a table as an HTML table (first row used as header). A cell spanning several rows / columns is
-        written with `rowspan` / `colspan` when the positions it covers hold no other text."""
         grid = table.to_grid()
         if len(grid) == 0 or len(grid[0]) == 0:
             return ""
         num_rows, num_cols = len(grid), len(grid[0])
 
-        # Top-left position -> (row span, column span) of the merged cells, and the positions they cover
         spans: dict[tuple[int, int], tuple[int, int]] = {}
         covered: set[tuple[int, int]] = set()
-        # The merge whose top-left comes first (row-major) wins, whatever the order of `table.cells`; with the same
-        # top-left, the one ending first
         for cell in sorted(table.cells, key=lambda cell: (cell.row_start, cell.col_start, cell.row_end, cell.col_end)):
             r0, c0 = cell.row_start, cell.col_start
             r1, c1 = min(cell.row_end, num_rows - 1), min(cell.col_end, num_cols - 1)
@@ -1054,13 +788,11 @@ class HTMLExporter(_PageTextExporter):
                 continue
             area = {(r, c) for r in range(r0, r1 + 1) for c in range(c0, c1 + 1)}
             others = area - {(r0, c0)}
-            # Keep the dense layout when the merge would hide text or cross another merged cell
             if area & covered or any(pos in spans for pos in area) or any(grid[r][c].strip() for r, c in others):
                 continue
             spans[(r0, c0)] = (r1 - r0 + 1, c1 - c0 + 1)
             covered |= others
 
-        # Drop the rows entirely covered by merges from above (no `<tr></tr>`), shrinking the row spans crossing them
         dropped = {r for r in range(num_rows) if all((r, c) in covered for c in range(num_cols))}
         if dropped:
             spans = {
@@ -1100,29 +832,11 @@ class HTMLExporter(_PageTextExporter):
 
 
 def _resolve_hocr_language(language: dict[str, Any]) -> str:
-    """Resolve the language code to use in the hOCR export, falling back to 'en'.
-
-    Args:
-        language: the page language dictionary `{"value": str | None, "confidence": float | None}`
-
-    Returns:
-        the detected language code when available, 'en' otherwise
-    """
     lang_value = language.get("value") if isinstance(language, dict) else None
     return lang_value if isinstance(lang_value, str) and len(lang_value) > 0 else "en"
 
 
 def _hocr_bbox(geometry: BoundingBox, width: int, height: int) -> str:
-    """Format a relative straight bounding box as an absolute hOCR `bbox` property string.
-
-    Args:
-        geometry: the relative bounding box ((xmin, ymin), (xmax, ymax))
-        width: the page width in pixels
-        height: the page height in pixels
-
-    Returns:
-        the hOCR `bbox` property string
-    """
     (xmin, ymin), (xmax, ymax) = geometry
     return (
         f"bbox {int(round(xmin * width))} {int(round(ymin * height))} "
@@ -1131,33 +845,15 @@ def _hocr_bbox(geometry: BoundingBox, width: int, height: int) -> str:
 
 
 def _hocr_text_size(geometry: BoundingBox, height: int, dpi: int = 72) -> tuple[int, int]:
-    """Estimate the hOCR `x_size` and `x_fsize` properties from the height of a relative bounding box.
-
-    Args:
-        geometry: the relative bounding box ((xmin, ymin), (xmax, ymax))
-        height: the page height in pixels
-        dpi: the page resolution in dots per inch, used to convert the text height to font points
-
-    Returns:
-        a tuple of the text height in pixels (`x_size`), and the estimated font size in points (`x_fsize`)
-    """
     (_, ymin), (_, ymax) = geometry
     x_size = int(round((ymax - ymin) * height))
     return x_size, int(round(x_size * 72 / dpi))
 
 
 class XMLExporter:
-    """hOCR (XML) exporter for pages, KIE pages and documents.
-    See the hOCR 1.2 specification for the XML convention: https://github.com/kba/hocr-spec/blob/master/1.2/spec.md
-
-    >>> from runeocr.engine.io import XMLExporter
-    >>> xml_bytes, xml_tree = XMLExporter().export_page(page)
-    """
-
     ocr_capabilities: ClassVar[str] = "ocr_page ocr_carea ocr_par ocr_line ocrx_word ocr_photo ocr_math"
 
     def _new_document(self, file_title: str, language: str) -> tuple[ETElement, ETElement]:
-        """Create the hOCR root element with its <head>, returning the root and its <body> element."""
         root = ETElement("html", attrib={"xmlns": "http://www.w3.org/1999/xhtml", "xml:lang": str(language)})
         head = SubElement(root, "head")
         SubElement(head, "title").text = file_title
@@ -1173,19 +869,6 @@ class XMLExporter:
     def _add_table(
         self, page_div: ETElement, table: "Table", width: int, height: int, table_count: int, dpi: int = 72
     ) -> int:
-        """Serialize a recognized table as an hOCR text area, with one `ocr_line` per row.
-
-        Args:
-            page_div: the `ocr_page` element the table is appended to
-            table: the table to serialize
-            width: the page width in pixels
-            height: the page height in pixels
-            table_count: the 1-based index of the table on the page
-            dpi: the page resolution in dots per inch, used to estimate font sizes
-
-        Returns:
-            the index of the next table
-        """
         if len(table.geometry) != 2 or any(len(cell.geometry) != 2 for cell in table.cells):
             raise TypeError("XML export is only available for straight bounding boxes for now.")
         table_bbox = _hocr_bbox(table.geometry, width, height)  # type: ignore[arg-type]
@@ -1233,18 +916,6 @@ class XMLExporter:
         return table_count + 1
 
     def _add_formula(self, page_div: ETElement, formula: "Formula", width: int, height: int, formula_count: int) -> int:
-        """Add a formula as an hOCR text area holding an `ocr_math` element, with its LaTeX source as text
-
-        Args:
-            page_div: the `ocr_page` element
-            formula: the formula
-            width: page width in pixels
-            height: page height in pixels
-            formula_count: 1-based index of the formula on the page
-
-        Returns:
-            the index of the next formula
-        """
         xmin, ymin, xmax, ymax = _xyxy(formula.geometry)
         bbox = _hocr_bbox(((xmin, ymin), (xmax, ymax)), width, height)
         area = SubElement(
@@ -1268,18 +939,6 @@ class XMLExporter:
     def _add_figure(
         self, page_div: ETElement, region: "LayoutElement", width: int, height: int, figure_count: int
     ) -> int:
-        """Add a figure as an hOCR `ocr_photo` area, with its enclosing box
-
-        Args:
-            page_div: the `ocr_page` element
-            region: the figure region
-            width: page width in pixels
-            height: page height in pixels
-            figure_count: 1-based index of the figure on the page
-
-        Returns:
-            the index of the next figure
-        """
         xmin, ymin, xmax, ymax = _xyxy(region.geometry)
         SubElement(
             page_div,
@@ -1300,21 +959,6 @@ class XMLExporter:
         reading_order: bool = True,
         dpi: int = 72,
     ) -> tuple[bytes, ET.ElementTree]:
-        """Export a page as hOCR XML, with its content sorted in reading order.
-
-        Figures are exported as `ocr_photo` areas, formulas as `ocr_math` elements holding their LaTeX source.
-
-        Args:
-            page: the page to export
-            file_title: the title of the XML file
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            reading_order: whether the content should be linearized in reading order. Pass False to serialize
-                `page.blocks`, `page.tables` then `page.formulas` in their raw order.
-            dpi: the page resolution in dots per inch, used to estimate font sizes (`x_size`, `x_fsize`)
-
-        Returns:
-            a tuple of the XML byte string, and its ElementTree
-        """
         from runeocr.engine.io.elements import Formula, LayoutElement, Table
 
         block_count: int = 1
@@ -1339,7 +983,6 @@ class XMLExporter:
             items, _, direction = page_reading_order(page, direction, include_figures=True)
         else:
             items = [*page.blocks, *page.tables, *page.formulas, *picture_regions(page)]
-        # iterate over the blocks / lines / words and create the XML elements line by line with the attributes
         for item in items:
             if isinstance(item, Table):
                 table_count = self._add_table(page_div, item, width, height, table_count, dpi=dpi)
@@ -1366,8 +1009,6 @@ class XMLExporter:
             )
             block_count += 1
             for line in block.lines:
-                # NOTE: baseline, x_descenders, x_ascenders are currently initialized to 0,
-                # while x_size and x_fsize are estimated from the line box height
                 x_size, x_fsize = _hocr_text_size(line.geometry, height, dpi)
                 line_span = SubElement(
                     paragraph,
@@ -1407,18 +1048,6 @@ class XMLExporter:
         reading_order: bool = True,
         dpi: int = 72,
     ) -> tuple[bytes, ET.ElementTree]:
-        """Export a KIE page as hOCR XML, with the predictions of each class sorted in reading order.
-
-        Args:
-            page: the KIE page to export
-            file_title: the title of the XML file
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            reading_order: whether the predictions of each class should be sorted in reading order
-            dpi: the page resolution in dots per inch, used to estimate font sizes (`x_size`, `x_fsize`)
-
-        Returns:
-            a tuple of the XML byte string, and its ElementTree
-        """
         prediction_count: int = 1
         height, width = page.dimensions
         page_hocr, body = self._new_document(file_title, _resolve_hocr_language(page.language))
@@ -1431,7 +1060,6 @@ class XMLExporter:
                 "title": f"image; bbox 0 0 {width} {height}; ppageno 0",
             },
         )
-        # iterate over the predictions and create the XML elements line by line with the attributes
         for class_name, predictions in page.predictions.items():
             ordered = predictions_in_reading_order(page, predictions, direction) if reading_order else predictions
             for prediction in ordered:
@@ -1448,8 +1076,6 @@ class XMLExporter:
                         "title": prediction_bbox,
                     },
                 )
-                # NOTE: ocr_par, ocr_line and ocrx_word are the same because the KIE predictions contain only words
-                # This is a workaround to make it PDF/A compatible
                 par_div = SubElement(
                     prediction_div,
                     "p",
@@ -1485,15 +1111,6 @@ class XMLExporter:
         return ET.tostring(page_hocr, encoding="utf-8", method="xml"), ET.ElementTree(page_hocr)
 
     def export_document(self, document: Any, **kwargs: Any) -> list[tuple[bytes, ET.ElementTree]]:
-        """Export a document as a list of hOCR pages.
-
-        Args:
-            document: the document to export
-            **kwargs: additional keyword arguments passed to the page export
-
-        Returns:
-            list of tuple of (bytes, ElementTree), one per page
-        """
         from runeocr.engine.io.elements import KIEPage
 
         return [
@@ -1503,9 +1120,7 @@ class XMLExporter:
 
 
 class PageExportsMixin:
-    """Export functionality of a :class:`~runeocr.engine.io.elements.Page`"""
-
-    if TYPE_CHECKING:  # structural attributes provided by the element class
+    if TYPE_CHECKING:
         page: np.ndarray
         blocks: list["Block"]
         page_idx: int
@@ -1517,37 +1132,17 @@ class PageExportsMixin:
         formulas: list["Formula"]
 
     def render(self, block_break: str = "\n\n", direction: str = "auto", include_furniture: bool = True) -> str:
-        """Renders the full text of the page, with its content sorted in reading order.
-
-        Args:
-            block_break: the string inserted between two blocks
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            include_furniture: whether page headers, page footers and footnotes should be included
-
-        Returns:
-            the text of the page
-        """
         return TextExporter().export_page(
             cast("Page", self), direction=direction, include_furniture=include_furniture, block_break=block_break
         )
 
     def export(self, reading_order: bool = True) -> dict[str, Any]:
-        """Export the page into a nested dict, with its content sorted in reading order.
-
-        Args:
-            reading_order: whether the blocks should be linearized in reading order, exactly like the
-                Markdown / HTML / AsciiDoc / hOCR exports. Pass False to serialize `page.blocks` as stored.
-
-        Returns:
-            a JSON-serializable dict
-        """
         from runeocr.engine.io.elements import Block, Element
 
         export_dict = Element.export(cast("Element", self))
         if reading_order:
-            # Tables, formulas and layout regions have their own export keys
             blocks = [item for item in page_reading_order(cast("Page", self))[0] if isinstance(item, Block)]
-            if blocks:  # an empty linearization (no line on the page) leaves the stored blocks untouched
+            if blocks:
                 export_dict["blocks"] = [block.export() for block in blocks]
         return export_dict
 
@@ -1558,18 +1153,6 @@ class PageExportsMixin:
         reading_order: bool = True,
         dpi: int = 72,
     ) -> tuple[bytes, ET.ElementTree]:
-        """Export the page as XML (hOCR-format), with its content sorted in reading order
-        convention: https://github.com/kba/hocr-spec/blob/master/1.2/spec.md
-
-        Args:
-            file_title: the title of the XML file
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            reading_order: whether the content should be linearized in reading order
-            dpi: the page resolution in dots per inch, used to estimate font sizes (`x_size`, `x_fsize`)
-
-        Returns:
-            a tuple of the XML byte string, and its ElementTree
-        """
         return XMLExporter().export_page(
             cast("Page", self), file_title=file_title, direction=direction, reading_order=reading_order, dpi=dpi
         )
@@ -1577,15 +1160,6 @@ class PageExportsMixin:
     def items_in_reading_order(
         self, direction: str = "auto", include_figures: bool = False
     ) -> list["Block | Table | Formula | LayoutElement"]:
-        """Return the content of the page (blocks, tables, formulas and optionally figures) sorted in reading order.
-
-        Args:
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            include_figures: whether to return the figure regions too
-
-        Returns:
-            list of blocks, tables, formulas and, if requested, figures in reading order
-        """
         return page_reading_order(cast("Page", self), direction, include_figures=include_figures)[0]
 
     def export_as_markdown(
@@ -1595,18 +1169,6 @@ class PageExportsMixin:
         include_furniture: bool = True,
         images: "str | FigureEncoder | None" = "placeholder",
     ) -> str:
-        """Export the page as Markdown, with its content sorted in reading order.
-
-        Args:
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            escape: whether the characters carrying a structural meaning in Markdown should be escaped
-            include_furniture: whether page headers, page footers and footnotes should be included
-            images: how to render the figures: 'none', 'placeholder', 'embedded', or a
-                :class:`~runeocr.engine.io.FigureEncoder` (required for 'referenced')
-
-        Returns:
-            a Markdown string
-        """
         return MarkdownExporter().export_page(
             cast("Page", self),
             direction=direction,
@@ -1622,19 +1184,6 @@ class PageExportsMixin:
         include_furniture: bool = True,
         images: "str | FigureEncoder | None" = "placeholder",
     ) -> str:
-        """Export the page as AsciiDoc, with its content sorted in reading order.
-
-        Args:
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            escape: whether the characters and line markers carrying a structural meaning in AsciiDoc should
-                be escaped
-            include_furniture: whether page headers, page footers and footnotes should be included
-            images: how to render the figures: 'none', 'placeholder', 'embedded', or a
-                :class:`~runeocr.engine.io.FigureEncoder` (required for 'referenced')
-
-        Returns:
-            an AsciiDoc string
-        """
         return AsciiDocExporter().export_page(
             cast("Page", self),
             direction=direction,
@@ -1649,32 +1198,11 @@ class PageExportsMixin:
         include_furniture: bool = True,
         images: "str | FigureEncoder | None" = "placeholder",
     ) -> str:
-        """Export the page as semantic HTML, with its content sorted in reading order.
-
-        Args:
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            include_furniture: whether page headers, page footers and footnotes should be included
-            images: how to render the figures: 'none', 'placeholder', 'embedded', or a
-                :class:`~runeocr.engine.io.FigureEncoder` (required for 'referenced')
-
-        Returns:
-            an HTML string
-        """
         return HTMLExporter().export_page(
             cast("Page", self), direction=direction, include_furniture=include_furniture, images=images
         )
 
     def export_as(self, format: str, **kwargs: Any) -> Any:
-        """Export the page in the requested format.
-
-        Args:
-            format: one of 'markdown'/'md', 'asciidoc'/'adoc', 'html', 'text'/'txt', 'json'/'dict',
-                'xml'/'hocr'
-            **kwargs: additional keyword arguments passed to the format-specific export method
-
-        Returns:
-            the exported page
-        """
         exporters: dict[str, Any] = {
             "markdown": self.export_as_markdown,
             "md": self.export_as_markdown,
@@ -1692,9 +1220,7 @@ class PageExportsMixin:
 
 
 class KIEPageExportsMixin:
-    """Export functionality of a :class:`~runeocr.engine.io.elements.KIEPage`"""
-
-    if TYPE_CHECKING:  # structural attributes provided by the element class
+    if TYPE_CHECKING:
         page: np.ndarray
         predictions: dict[str, list[Any]]
         page_idx: int
@@ -1703,14 +1229,6 @@ class KIEPageExportsMixin:
         language: dict[str, Any]
 
     def export(self, reading_order: bool = True) -> dict[str, Any]:
-        """Export the KIE page into a nested dict, with the predictions of each class in reading order.
-
-        Args:
-            reading_order: whether the predictions of each class should be sorted in reading order
-
-        Returns:
-            a JSON-serializable dict
-        """
         from runeocr.engine.io.elements import Element
 
         export_dict = Element.export(cast("Element", self))
@@ -1725,15 +1243,6 @@ class KIEPageExportsMixin:
         return export_dict
 
     def render(self, prediction_break: str = "\n\n", direction: str = "auto") -> str:
-        """Renders the full text of the page, with the predictions of each class sorted in reading order.
-
-        Args:
-            prediction_break: the string inserted between two predictions
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-
-        Returns:
-            the text of the page, one section per detection class with its predictions in reading order
-        """
         parts: list[str] = []
         for class_name, predictions in self.predictions.items():
             parts.extend(
@@ -1749,54 +1258,20 @@ class KIEPageExportsMixin:
         reading_order: bool = True,
         dpi: int = 72,
     ) -> tuple[bytes, ET.ElementTree]:
-        """Export the page as XML (hOCR-format), with the predictions of each class in reading order
-        convention: https://github.com/kba/hocr-spec/blob/master/1.2/spec.md
-
-        Args:
-            file_title: the title of the XML file
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            reading_order: whether the predictions of each class should be sorted in reading order
-            dpi: the page resolution in dots per inch, used to estimate font sizes (`x_size`, `x_fsize`)
-
-        Returns:
-            a tuple of the XML byte string, and its ElementTree
-        """
         return XMLExporter().export_kie_page(
             cast("KIEPage", self), file_title=file_title, direction=direction, reading_order=reading_order, dpi=dpi
         )
 
     def export_as_markdown(self, direction: str = "auto", escape: bool = True) -> str:
-        """Export the KIE page as Markdown, with the predictions of each class sorted in reading order.
-
-        Args:
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            escape: whether the characters carrying a structural meaning in Markdown should be escaped
-
-        Returns:
-            a Markdown string with one section per detection class
-        """
         return MarkdownExporter().export_kie_page(cast("KIEPage", self), direction=direction, escape=escape)
 
     def export_as_asciidoc(self, direction: str = "auto", escape: bool = True) -> str:
-        """Export the KIE page as AsciiDoc, with the predictions of each class sorted in reading order.
-
-        Args:
-            direction: reading direction, one of 'auto', 'ltr', 'rtl', 'ttb-rtl' or 'ttb-ltr'
-            escape: whether the characters and line markers carrying a structural meaning in AsciiDoc should
-                be escaped
-
-        Returns:
-            an AsciiDoc string with one section per detection class
-        """
         return AsciiDocExporter().export_kie_page(cast("KIEPage", self), direction=direction, escape=escape)
 
     def export_as_html(self, direction: str = "auto") -> str:
-        """Export the KIE page as semantic HTML, with the predictions of each class sorted in reading order"""
         return HTMLExporter().export_kie_page(cast("KIEPage", self), direction=direction)
 
     def export_as(self, format: str, **kwargs: Any) -> Any:
-        """Export the KIE page in the requested format ('markdown'/'md', 'asciidoc'/'adoc', 'html',
-        'text'/'txt', 'json'/'dict', 'xml'/'hocr')."""
         exporters: dict[str, Any] = {
             "markdown": self.export_as_markdown,
             "md": self.export_as_markdown,
@@ -1814,90 +1289,31 @@ class KIEPageExportsMixin:
 
 
 class DocumentExportsMixin:
-    """Export functionality of a :class:`~runeocr.engine.io.elements.Document` (also used by `KIEDocument`)"""
-
-    if TYPE_CHECKING:  # structural attributes provided by the element class
+    if TYPE_CHECKING:
         pages: list[Any]
         _exported_keys: list[str]
 
     def render(self, page_break: str = "\n\n\n\n", **kwargs: Any) -> str:
-        """Renders the full text of the document, with the content of each page sorted in reading order.
-
-        Args:
-            page_break: the string inserted between two pages
-            **kwargs: additional keyword arguments passed to the `Page.render` / `KIEPage.render` method
-
-        Returns:
-            the text of the document
-        """
         return page_break.join(page.render(**kwargs) for page in self.pages)
 
     def export(self, reading_order: bool = True) -> dict[str, Any]:
-        """Export the document into a nested dict, with the content of each page sorted in reading order.
-
-        Args:
-            reading_order: whether the content of each page should be linearized in reading order
-
-        Returns:
-            a JSON-serializable dict
-        """
         export_dict: dict[str, Any] = {key: to_json_safe(getattr(self, key)) for key in self._exported_keys}
         export_dict["pages"] = [page.export(reading_order=reading_order) for page in self.pages]
         return export_dict
 
     def export_as_xml(self, **kwargs: Any) -> list[tuple[bytes, ET.ElementTree]]:
-        """Export the document as XML (hOCR-format)
-
-        Args:
-            **kwargs: additional keyword arguments passed to the XML page export
-
-        Returns:
-            list of tuple of (bytes, ElementTree)
-        """
         return XMLExporter().export_document(self, **kwargs)
 
     def export_as_markdown(self, page_break: str = "\n\n---\n\n", **kwargs: Any) -> str:
-        """Export the document as Markdown, with the content of each page sorted in reading order.
-
-        Args:
-            page_break: the string inserted between two pages (a thematic break by default)
-            **kwargs: additional keyword arguments passed to the `Page.export_as_markdown` method (e.g. `images`,
-                not supported by KIE pages)
-
-        Returns:
-            a Markdown string
-        """
         return page_break.join(page.export_as_markdown(**kwargs) for page in self.pages)
 
     def export_as_asciidoc(self, page_break: str = "\n\n<<<\n\n", **kwargs: Any) -> str:
-        """Export the document as AsciiDoc, with the content of each page sorted in reading order.
-
-        Args:
-            page_break: the string inserted between two pages (an AsciiDoc page break by default)
-            **kwargs: additional keyword arguments passed to the `Page.export_as_asciidoc` method (e.g. `images`,
-                not supported by KIE pages)
-
-        Returns:
-            an AsciiDoc string
-        """
         return page_break.join(page.export_as_asciidoc(**kwargs) for page in self.pages)
 
     def export_as_html(self, page_break: str = "<hr>", **kwargs: Any) -> str:
-        """Export the document as semantic HTML, with the content of each page sorted in reading order.
-
-        Args:
-            page_break: the HTML snippet inserted between two pages
-            **kwargs: additional keyword arguments passed to the page export (e.g. `images`, not supported by
-                KIE pages)
-
-        Returns:
-            an HTML string
-        """
         return page_break.join(page.export_as_html(**kwargs) for page in self.pages)
 
     def export_as(self, format: str, **kwargs: Any) -> Any:
-        """Export the document in the requested format ('markdown'/'md', 'asciidoc'/'adoc', 'html',
-        'text'/'txt', 'json'/'dict', 'xml'/'hocr')."""
         exporters: dict[str, Any] = {
             "markdown": self.export_as_markdown,
             "md": self.export_as_markdown,

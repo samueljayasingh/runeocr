@@ -1,8 +1,3 @@
-
-
-
-
-
 import numpy as np
 
 from runeocr.engine.datasets import encode_sequences
@@ -17,8 +12,6 @@ __all__ = ["RecognitionPostProcessor", "RecognitionModel"]
 
 
 class RecognitionModel(NestedObject):
-    """Implements abstract RecognitionModel class"""
-
     vocab: str
     max_length: int
 
@@ -26,29 +19,12 @@ class RecognitionModel(NestedObject):
         self,
         gts: list[str],
     ) -> tuple[np.ndarray, list[int]]:
-        """Encode a list of gts sequences into a np array and gives the corresponding*
-        sequence lengths.
-
-        Args:
-            gts: list of ground-truth labels
-
-        Returns:
-            A tuple of 2 tensors: Encoded labels and sequence lengths (for each entry of the batch)
-        """
         encoded = encode_sequences(sequences=gts, vocab=self.vocab, target_size=self.max_length, eos=len(self.vocab))
         seq_len = [len(word) for word in gts]
         return encoded, seq_len
 
 
 class RecognitionPostProcessor(NestedObject):
-    """Abstract class to postprocess the raw output of the model
-
-    Args:
-        vocab: string containing the ordered sequence of supported characters
-        confidence_aggregation: aggregation method of the character probabilities into the word confidence:
-            "mean", "min", "max", "median", "geometric_mean", "harmonic_mean" or a callable
-    """
-
     def __init__(
         self,
         vocab: str,

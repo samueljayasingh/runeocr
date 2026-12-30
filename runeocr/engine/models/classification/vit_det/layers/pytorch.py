@@ -1,7 +1,3 @@
-
-
-
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -12,16 +8,6 @@ __all__ = ["PatchEmbed", "MLP", "AttentionWithCAE", "WindowedCAETransformerBlock
 
 
 class PatchEmbed(nn.Module):
-    """Simple 2D convolutional patch embedding layer for ViT Det
-
-    Args:
-        kernel_size: kernel size of the projection layer.
-        stride: stride of the projection layer.
-        padding: padding size of the projection layer.
-        in_chans: Number of input image channels.
-        embed_dim:  embed_dim (int): Patch embedding dimension.
-    """
-
     def __init__(
         self,
         kernel_size: tuple[int, int] = (16, 16),
@@ -35,20 +21,10 @@ class PatchEmbed(nn.Module):
         self.proj = nn.Conv2d(in_chans, embed_dim, kernel_size=kernel_size, stride=stride, padding=padding)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # B C H W -> B H W C
         return self.proj(x).permute(0, 2, 3, 1)
 
 
 class MLP(nn.Module):
-    """Simple Multilayer Perceptron (MLP)
-
-    Args:
-        in_features: number of input features
-        hidden_features: number of hidden features (default: in_features)
-        out_features: number of output features (default: in_features)
-        act_layer: activation layer (default: nn.GELU)
-    """
-
     def __init__(
         self,
         in_features: int,
@@ -72,15 +48,6 @@ class MLP(nn.Module):
 
 
 class AttentionWithCAE(nn.Module):
-    """Multi-head Attention block with CAE bias construction.
-
-    Args:
-        dim: Number of input channels.
-        num_heads: Number of attention heads.
-        qkv_bias: If True, add a learnable bias to query, key, value.
-        use_cae: If True, use CAE bias construction (separate q and v bias).
-    """
-
     def __init__(self, dim: int, num_heads: int = 8, qkv_bias: bool = True, use_cae: bool = False):
         super().__init__()
 
@@ -91,7 +58,6 @@ class AttentionWithCAE(nn.Module):
 
         self.qkv = nn.Linear(dim, dim * 3, bias=(qkv_bias and not use_cae))
 
-        # CAE bias
         if use_cae:
             self.q_bias = nn.Parameter(torch.zeros(dim))
             self.v_bias = nn.Parameter(torch.zeros(dim))
@@ -101,7 +67,6 @@ class AttentionWithCAE(nn.Module):
     def forward(self, x: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
         B, N, C = x.shape
 
-        # QKV projection
         if self.use_cae:
             zeros = torch.zeros_like(self.v_bias, requires_grad=False)
             qkv_bias = torch.cat([self.q_bias, zeros, self.v_bias])
@@ -109,11 +74,9 @@ class AttentionWithCAE(nn.Module):
         else:  # pragma: no cover
             qkv = self.qkv(x)
 
-        # Reshape to multi-head
         qkv = qkv.view(B, N, 3, self.num_heads, self.head_dim)
         q, k, v = qkv.permute(2, 0, 3, 1, 4)
 
-        # Attention
         attn = (q * self.scale) @ k.transpose(-2, -1)
 
         if mask is not None:
@@ -125,20 +88,6 @@ class AttentionWithCAE(nn.Module):
 
 
 class WindowedCAETransformerBlock(nn.Module):
-    """Transformer blocks with support of window attention and residual propagation blocks
-
-    Args:
-        dim (int): Number of input channels.
-        num_heads (int): Number of attention heads in each ViT block.
-        mlp_ratio (float): Ratio of mlp hidden dim to embedding dim.
-        qkv_bias (bool): If True, add a learnable bias to query, key, value.
-        drop_prob (float): Stochastic depth rate.
-        norm_layer (nn.Module): Normalization layer.
-        act_layer (nn.Module): Activation layer.
-        window (bool): If True, use window attention. Otherwise, use global attention.
-        use_cae (bool): If True, use CAE bias construction (separate q and v bias).
-    """
-
     def __init__(
         self,
         dim,
@@ -183,7 +132,6 @@ class WindowedCAETransformerBlock(nn.Module):
         x = self.norm1(x)
         mask_r = mask
 
-        # Window partitioning logic
         if not self.window:
             x = x.reshape(B // 16, 16 * HW, C)
             shortcut_r = shortcut.reshape(B // 16, 16 * HW, C)
@@ -195,7 +143,6 @@ class WindowedCAETransformerBlock(nn.Module):
         else:
             shortcut_r = shortcut
 
-        # Attention
         attn_out = self.attn(x, mask_r)
 
         if self.use_cae:
@@ -203,7 +150,6 @@ class WindowedCAETransformerBlock(nn.Module):
 
         x = shortcut_r + self.drop_path(attn_out)
 
-        # Reshape back if needed
         if not self.window:
             x = x.reshape(B, HW, C)
             if mask is not None:  # pragma: no cover

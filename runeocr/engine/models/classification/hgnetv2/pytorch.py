@@ -1,9 +1,5 @@
-
-
-
-
 # Credits: architecture of PP-HGNetV2 from PaddleClas / PaddleOCR (https://github.com/PaddlePaddle/PaddleOCR,
-# Apache 2.0), as also used by D-FINE (https://github.com/Peterande/D-FINE, Apache 2.0).
+# Apache 2.0).
 
 from copy import deepcopy
 from typing import Any
@@ -32,17 +28,6 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class ConvBNAct(nn.Sequential):
-    """A convolution (without bias) followed by batch-norm and an optional ReLU
-
-    Args:
-        in_channels: number of input channels
-        out_channels: number of output channels
-        kernel_size: size of the convolution kernel
-        stride: stride of the convolution
-        groups: number of groups of the convolution
-        use_act: whether to add the ReLU activation
-    """
-
     def __init__(
         self,
         in_channels: int,
@@ -70,14 +55,6 @@ class ConvBNAct(nn.Sequential):
 
 
 class LightConvBNAct(nn.Sequential):
-    """A point-wise convolution followed by a depth-wise convolution
-
-    Args:
-        in_channels: number of input channels
-        out_channels: number of output channels
-        kernel_size: size of the depth-wise convolution kernel
-    """
-
     def __init__(self, in_channels: int, out_channels: int, kernel_size: int) -> None:
         super().__init__(
             ConvBNAct(in_channels, out_channels, kernel_size=1, use_act=False),
@@ -86,18 +63,9 @@ class LightConvBNAct(nn.Sequential):
 
 
 class StemBlock(nn.Module):
-    """Stem of HGNetV2 (stride 4): a strided convolution, then a two-branch (convolutions | max-pooling) block
-
-    Args:
-        in_channels: number of input channels
-        mid_channels: number of intermediate channels
-        out_channels: number of output channels
-    """
-
     def __init__(self, in_channels: int, mid_channels: int, out_channels: int) -> None:
         super().__init__()
         self.stem1 = ConvBNAct(in_channels, mid_channels, kernel_size=3, stride=2)
-        # 2x2 kernels, padded on the bottom-right to keep the resolution
         self.stem2a = nn.Sequential(
             nn.Conv2d(mid_channels, mid_channels // 2, 2, bias=False), nn.BatchNorm2d(mid_channels // 2), nn.ReLU(True)
         )
@@ -116,20 +84,6 @@ class StemBlock(nn.Module):
 
 
 class HGBlock(nn.Module):
-    """HGNetV2 block: a chain of convolutions whose outputs are all concatenated (with the input) and aggregated by
-    point-wise convolutions, with an optional residual connection
-
-    Args:
-        in_channels: number of input channels
-        mid_channels: number of channels of each convolution of the chain
-        out_channels: number of output channels
-        layer_num: number of convolutions in the chain
-        kernel_size: size of the convolution kernels
-        residual: whether to add a residual connection
-        light_block: whether to use light (point-wise + depth-wise) convolutions
-        drop_path: stochastic depth rate of the residual branch
-    """
-
     def __init__(
         self,
         in_channels: int,
@@ -167,20 +121,6 @@ class HGBlock(nn.Module):
 
 
 class HGStage(nn.Sequential):
-    """HGNetV2 stage: an optional depth-wise strided convolution, then a sequence of HGBlocks
-
-    Args:
-        in_channels: number of input channels
-        mid_channels: number of channels of the convolutions of the blocks
-        out_channels: number of output channels
-        num_blocks: number of blocks
-        downsample: whether to downsample the input by 2 first
-        light_block: whether the blocks use light convolutions
-        kernel_size: size of the convolution kernels of the blocks
-        layer_num: number of convolutions per block
-        drop_path: stochastic depth rate of each block
-    """
-
     def __init__(
         self,
         in_channels: int,
@@ -214,21 +154,6 @@ class HGStage(nn.Sequential):
 
 
 class HGNetV2(nn.Sequential):
-    """Implements the HGNetV2 architecture from PaddlePaddle's `PP-HGNetV2
-    <https://github.com/PaddlePaddle/PaddleClas/blob/release/2.6/docs/en/models/PP-HGNetV2_en.md>`_.
-
-    The model is a stem (stride 4) followed by 4 stages (strides 4, 8, 16 and 32).
-
-    Args:
-        stem_channels: the input, intermediate and output channels of the stem
-        stages: the configuration of each stage `(in_channels, mid_channels, out_channels, num_blocks, downsample,
-            light_block, kernel_size, layer_num)`
-        drop_path_rate: maximum stochastic depth rate (linearly scaled across blocks)
-        num_classes: number of output classes of the classification head
-        include_top: whether to add the classification head
-        cfg: the configuration dict of the model
-    """
-
     def __init__(
         self,
         stem_channels: tuple[int, int, int],
@@ -267,7 +192,6 @@ class HGNetV2(nn.Sequential):
             )
 
         super().__init__(*_layers)
-        # Output channels of the stem and of each stage
         self.channels = [stem_channels[2], *(stage[2] for stage in stages)]
         self.cfg = cfg
 
@@ -282,12 +206,6 @@ class HGNetV2(nn.Sequential):
                 nn.init.zeros_(m.bias)
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
 
@@ -305,12 +223,8 @@ def _hgnetv2(
     _cfg["classes"] = kwargs["classes"]
     kwargs.pop("classes")
 
-    # Build the model
     model = HGNetV2(**kwargs)
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if kwargs["num_classes"] != len(default_cfgs[arch]["classes"]) else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -320,22 +234,6 @@ def _hgnetv2(
 
 
 def hgnetv2_b4(pretrained: bool = False, **kwargs: Any) -> HGNetV2:
-    """HGNetV2-B4 from PaddlePaddle's `PP-HGNetV2
-    <https://github.com/PaddlePaddle/PaddleClas/blob/release/2.6/docs/en/models/PP-HGNetV2_en.md>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import hgnetv2_b4
-    >>> model = hgnetv2_b4(pretrained=False)
-    >>> input_tensor = torch.rand((1, 3, 32, 32), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: boolean, True if model is pretrained
-        **kwargs: keyword arguments of the HGNetV2 architecture
-
-    Returns:
-        A HGNetV2-B4 model
-    """
     return _hgnetv2(
         "hgnetv2_b4",
         pretrained,

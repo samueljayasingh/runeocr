@@ -1,7 +1,3 @@
-
-
-
-
 from typing import Any
 
 from runeocr.engine.models.preprocessor import PreProcessor
@@ -44,7 +40,6 @@ def _predictor(
             pretrained=pretrained, pretrained_backbone=kwargs.get("pretrained_backbone", True)
         )
     else:
-        # Adding the type for torch compiled models to the allowed architectures
         allowed_archs = [
             recognition.CRNN,
             recognition.SAR,
@@ -84,29 +79,6 @@ def recognition_predictor(
     confidence_aggregation: ConfidenceAggregation | None = None,
     **kwargs: Any,
 ) -> RecognitionPredictor:
-    """Text recognition architecture.
-
-    >>> import numpy as np
-    >>> from runeocr.engine.models import recognition_predictor
-    >>> model = recognition_predictor(pretrained=True)
-    >>> input_page = (255 * np.random.rand(32, 128, 3)).astype(np.uint8)
-    >>> out = model([input_page])
-
-    Args:
-        arch: name of the architecture or model itself to use (e.g. 'crnn_vgg16_bn')
-        pretrained: If True, returns a model pre-trained on our text recognition dataset
-        symmetric_pad: if True, pad the image symmetrically instead of padding at the bottom-right
-        batch_size: number of samples the model processes in parallel
-        chunk_size: maximum number of crops decoded and processed at once (1024 by default): longer inputs and
-            lazy page sources (cf. `DocumentFile.from_images(..., lazy=True)`) are processed chunk by chunk
-        confidence_aggregation: aggregation method of the character probabilities into the word confidence:
-            "mean", "min", "max", "median", "geometric_mean", "harmonic_mean" or a callable. If None, the one of
-            the model is kept ("min" for CRNN, VIPTR, SAR and MASTER, "mean" for ViTSTR and PARSeq by default)
-        **kwargs: optional parameters to be passed to the architecture
-
-    Returns:
-        Recognition predictor
-    """
     return _predictor(
         arch=arch,
         pretrained=pretrained,

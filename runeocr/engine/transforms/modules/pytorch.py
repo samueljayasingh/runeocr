@@ -1,7 +1,3 @@
-
-
-
-
 import math
 from collections.abc import Sequence
 
@@ -32,26 +28,6 @@ __all__ = [
 
 
 class Resize(T.Resize):
-    """Resize the input image to the given size
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import Resize
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = Resize((64, 64), preserve_aspect_ratio=True, symmetric_pad=True)
-    >>> out = transfo(Sample(image=torch.rand((3, 64, 64))))
-
-    Args:
-        size: output size in pixels, either a tuple (height, width) or a single integer for square images
-        interpolation: interpolation mode to use for resizing, default is bilinear
-        preserve_aspect_ratio: whether to preserve the aspect ratio of the image,
-            if True, the image will be resized to fit within the target size while maintaining its aspect ratio
-        symmetric_pad: whether to symmetrically pad the image to the target size,
-            if True, the image will be padded equally on both sides to fit the target size
-        return_padding_mask: whether to return a boolean mask alongside the image, with True on valid
-            (image content) pixels and False on padded areas. This matches how masks propagate through the
-            other transforms (padding and rotation fill new areas with False).
-    """
-
     def __init__(
         self,
         size: int | tuple[int, int],
@@ -73,7 +49,6 @@ class Resize(T.Resize):
         symmetric_pad: bool = False,
         offset: tuple[int, int] = (0, 0),
     ) -> np.ndarray:
-        """Resize the target boxes according to the resizing of the image and the padding if needed"""
         target = target.copy()
 
         if target.shape[1:] == (4,):
@@ -105,8 +80,6 @@ class Resize(T.Resize):
         target = sample.target
         mask = sample.mask
 
-        # Resize mask alongside image if provided
-        # Masks should use nearest interpolation to preserve label integrity
         resize_mask = mask is not None
         if resize_mask and mask is not None and mask.ndim == 2:
             mask = mask.unsqueeze(0)
@@ -115,8 +88,6 @@ class Resize(T.Resize):
         actual_ratio = img.shape[-2] / img.shape[-1]
 
         if not self.preserve_aspect_ratio or (target_ratio == actual_ratio):
-            # If we don't preserve the aspect ratio or the wanted aspect ratio is the same than the original one
-            # We can use with the regular resize
             img = super().forward(img)
 
             if resize_mask:
@@ -128,7 +99,6 @@ class Resize(T.Resize):
                 ).squeeze(0)
 
             if self.return_padding_mask:
-                # No padding was added: every pixel is valid image content
                 padding_mask = torch.ones(self.size, dtype=torch.bool, device=img.device)
 
             if target is not None:
@@ -140,13 +110,11 @@ class Resize(T.Resize):
             return sample.replace(image=img, mask=mask if resize_mask else sample.mask)
 
         else:
-            # Resize
             if actual_ratio > target_ratio:
                 tmp_size = (self.size[0], max(int(self.size[0] / actual_ratio), 1))
             else:
                 tmp_size = (max(int(self.size[1] * actual_ratio), 1), self.size[1])
 
-            # Scale image
             img = F.resize(img, tmp_size, self.interpolation, antialias=True)
 
             if resize_mask:
@@ -160,26 +128,22 @@ class Resize(T.Resize):
             raw_shape = img.shape[-2:]
 
             if isinstance(self.size, (tuple, list)):
-                # Pad (inverted in pytorch)
                 _pad = (0, self.size[1] - img.shape[-1], 0, self.size[0] - img.shape[-2])
 
                 if self.symmetric_pad:
                     half_pad = (math.ceil(_pad[1] / 2), math.ceil(_pad[3] / 2))
                     _pad = (half_pad[0], _pad[1] - half_pad[0], half_pad[1], _pad[3] - half_pad[1])
-                # Pad image
                 img = pad(img, _pad)
 
                 if resize_mask and mask is not None:
                     mask = pad(mask, _pad)
 
                 if self.return_padding_mask:
-                    # True on valid (image content) pixels, False on the padded borders
                     h, w = self.size
                     padding_mask = torch.zeros((h, w), dtype=torch.bool, device=img.device)
                     left, right, top, bottom = _pad
                     padding_mask[top : h - bottom, left : w - right] = True
 
-            # In case boxes are provided, resize boxes if needed (for detection task if preserve aspect ratio)
             if target is not None:
                 if self.symmetric_pad:
                     offset = (
@@ -190,7 +154,6 @@ class Resize(T.Resize):
                     offset = (0, 0)
 
                 if isinstance(target, str) or (isinstance(target, np.ndarray) and target.shape == (1,)):
-                    # Special case for orientation targets and other non-box targets, which should not be resized
                     pass
                 elif isinstance(target, dict):
                     target = {
@@ -229,19 +192,6 @@ class Resize(T.Resize):
 
 
 class GaussianNoise(torch.nn.Module):
-    """Adds Gaussian Noise to the input tensor
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import GaussianNoise
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = GaussianNoise(0., 1.)
-    >>> out = transfo(Sample(image=torch.rand((3, 224, 224))))
-
-    Args:
-        mean : mean of the gaussian distribution
-        std : std of the gaussian distribution
-    """
-
     def __init__(self, mean: float = 0.0, std: float = 1.0) -> None:
         super().__init__()
         self.std = std
@@ -261,27 +211,13 @@ class GaussianNoise(torch.nn.Module):
 
 
 class GaussianBlur(torch.nn.Module):
-    """Apply Gaussian Blur to the input tensor
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import GaussianBlur
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = GaussianBlur(sigma=(0.0, 1.0))
-    >>> out = transfo(Sample(image=torch.rand((3, 224, 224))))
-
-    Args:
-        sigma : standard deviation range for the gaussian kernel
-    """
-
     def __init__(self, sigma: tuple[float, float]) -> None:
         super().__init__()
         self.sigma_range = sigma
 
     def forward(self, sample: Sample) -> Sample:
-        # Sample a random sigma value within the specified range
         sigma = torch.empty(1).uniform_(*self.sigma_range).item()
 
-        # Apply Gaussian blur along spatial dimensions only (a zero sigma leaves the leading channel axis untouched)
         blurred = torch.tensor(
             gaussian_filter(
                 sample.image.numpy(),
@@ -296,37 +232,17 @@ class GaussianBlur(torch.nn.Module):
 
 
 class ChannelShuffle(torch.nn.Module):
-    """Randomly shuffle channel order of a given image
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import ChannelShuffle
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = ChannelShuffle()
-    >>> out = transfo(Sample(image=torch.rand((3, 224, 224))))
-    """
-
     def __init__(self):
         super().__init__()
 
     def forward(self, sample: Sample) -> Sample:
-        # Get a random order
         chan_order = torch.rand(sample.image.shape[0]).argsort()
         return sample.replace(image=sample.image[chan_order])
 
 
 class RandomHorizontalFlip(T.RandomHorizontalFlip):
-    """Randomly flip the input image horizontally
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomHorizontalFlip
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = RandomHorizontalFlip(p=1.0)
-    >>> out = transfo(Sample(image=torch.rand((3, 224, 224)), target=np.array([[0.1, 0.2, 0.3, 0.4]])))
-    """
-
     def _flip_array(self, target):
         _target = target.copy()
-        # Changing the relative bbox coordinates
         if target.shape[1:] == (4,):
             _target[:, ::2] = 1 - target[:, [2, 0]]
         else:
@@ -351,24 +267,11 @@ class RandomHorizontalFlip(T.RandomHorizontalFlip):
 
 
 class RandomShadow(torch.nn.Module):
-    """Adds random shade to the input image
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomShadow
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = RandomShadow((0., 1.))
-    >>> out = transfo(Sample(image=torch.rand((3, 64, 64))))
-
-    Args:
-        opacity_range : minimum and maximum opacity of the shade
-    """
-
     def __init__(self, opacity_range: tuple[float, float] | None = None) -> None:
         super().__init__()
         self.opacity_range = opacity_range if isinstance(opacity_range, tuple) else (0.2, 0.8)
 
     def __call__(self, sample: Sample) -> Sample:
-        # Reshape the distribution
         try:
             if sample.image.dtype == torch.uint8:
                 shadowed_image = (
@@ -395,23 +298,6 @@ class RandomShadow(torch.nn.Module):
 
 
 class RandomResize(torch.nn.Module):
-    """Randomly resize the input image and align corresponding targets
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomResize
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = RandomResize((0.3, 0.9), preserve_aspect_ratio=True, symmetric_pad=True, p=0.5)
-    >>> out = transfo(Sample(image=torch.rand((3, 64, 64))))
-
-    Args:
-        scale_range: range of the resizing factor for width and height (independently)
-        preserve_aspect_ratio: whether to preserve the aspect ratio of the image,
-        given a float value, the aspect ratio will be preserved with this probability
-        symmetric_pad: whether to symmetrically pad the image,
-        given a float value, the symmetric padding will be applied with this probability
-        p: probability to apply the transformation
-    """
-
     def __init__(
         self,
         scale_range: tuple[float, float] = (0.3, 0.9),
@@ -433,7 +319,6 @@ class RandomResize(torch.nn.Module):
         if torch.rand(1) < self.p:
             scale_h = np.random.uniform(*self.scale_range)
             scale_w = np.random.uniform(*self.scale_range)
-            # A side scaled below one pixel is kept at one pixel, as an image can not be resized to zero pixels
             new_size = (
                 max(1, int(sample.image.shape[-2] * scale_h)),
                 max(1, int(sample.image.shape[-1] * scale_w)),
@@ -456,23 +341,6 @@ class RandomResize(torch.nn.Module):
 
 
 class RandomPad(torch.nn.Module):
-    """Randomly pad the input image with its background color and align the corresponding targets
-
-    Each side gets an independent padding, filled with the background color of the image (the median color of its
-    border pixels: white for a rendered document, the paper color for a photo). Used for instance to teach a model to
-    read the crops of layout regions with their margins.
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomPad
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = RandomPad(max_ratio=0.5, p=0.5)
-    >>> out = transfo(Sample(image=torch.rand((3, 64, 256))))
-
-    Args:
-        max_ratio: maximum padding of each side, relative to the image height
-        p: probability to apply the transformation
-    """
-
     def __init__(self, max_ratio: float = 0.5, p: float = 0.5) -> None:
         super().__init__()
         if max_ratio < 0:
@@ -482,7 +350,6 @@ class RandomPad(torch.nn.Module):
 
     @staticmethod
     def _pad_target(target: np.ndarray, offset: tuple[int, int], size: tuple[int, int], new_size: tuple[int, int]):
-        """Map relative boxes (N, 4) or polygons (N, 4, 2) of the image to the padded image"""
         if not ((target.ndim == 2 and target.shape[1] == 4) or (target.ndim == 3 and target.shape[1:] == (4, 2))):
             raise ValueError(f"expected relative boxes (N, 4) or polygons (N, 4, 2), got shape {target.shape}")
         (left, top), (h, w), (new_h, new_w) = offset, size, new_size
@@ -498,11 +365,10 @@ class RandomPad(torch.nn.Module):
     def forward(self, sample: Sample) -> Sample:
         if torch.rand(1) >= self.p:
             return sample
-        img = sample.image  # (C, H, W)
+        img = sample.image
         _, h, w = img.shape
         top, bottom, left, right = (torch.rand(4) * self.max_ratio * h).long().tolist()
         new_h, new_w = top + h + bottom, left + w + right
-        # Background color: the median color of the border pixels
         border = torch.cat([img[:, 0], img[:, -1], img[:, :, 0], img[:, :, -1]], dim=1)
         background = border.median(dim=1).values
         out = background[:, None, None].repeat(1, new_h, new_w)
@@ -518,7 +384,6 @@ class RandomPad(torch.nn.Module):
                 else value
                 for key, value in target.items()
             }
-        # The padded areas are not valid image content
         mask = None if sample.mask is None else pad(sample.mask, (left, right, top, bottom), value=False)
         return sample.replace(image=out, target=target, mask=mask)
 
@@ -527,7 +392,6 @@ class RandomPad(torch.nn.Module):
 
 
 def _apply_float_photometric(sample: Sample, fn) -> Sample:
-    """Run a photometric function expecting a float image in [0, 1] on a float or uint8 sample."""
     if sample.image.dtype == torch.uint8:
         out = (255 * fn(sample.image.to(dtype=torch.float32) / 255)).round().clip(0, 255).to(dtype=torch.uint8)
     else:
@@ -536,20 +400,6 @@ def _apply_float_photometric(sample: Sample, fn) -> Sample:
 
 
 class RandomGlare(torch.nn.Module):
-    """Adds soft bright reflections to the image, like a light source mirrored on a photographed screen or a
-    glossy sheet
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomGlare
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = RandomGlare((0.2, 0.7))
-    >>> out = transfo(Sample(image=torch.rand((3, 64, 64))))
-
-    Args:
-        opacity_range: minimum and maximum strength of the reflections
-        num_spots: minimum and maximum number of reflections
-    """
-
     def __init__(self, opacity_range: tuple[float, float] | None = None, num_spots: tuple[int, int] = (1, 3)) -> None:
         super().__init__()
         self.opacity_range = opacity_range if isinstance(opacity_range, tuple) else (0.2, 0.7)
@@ -563,19 +413,6 @@ class RandomGlare(torch.nn.Module):
 
 
 class RandomLighting(torch.nn.Module):
-    """Multiplies the image by a smooth low-frequency brightness field: uneven lighting, the shading of a crumpled
-    or curved sheet, vignetting
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomLighting
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = RandomLighting((0.1, 0.4))
-    >>> out = transfo(Sample(image=torch.rand((3, 64, 64))))
-
-    Args:
-        strength_range: minimum and maximum amplitude of the field (0.3 = brightness between 0.7 and 1.3)
-    """
-
     def __init__(self, strength_range: tuple[float, float] | None = None) -> None:
         super().__init__()
         self.strength_range = strength_range if isinstance(strength_range, tuple) else (0.1, 0.4)
@@ -588,19 +425,6 @@ class RandomLighting(torch.nn.Module):
 
 
 class RandomPerspective(torch.nn.Module):
-    """Warps the image and its boxes with a random perspective, as if the page were photographed at an angle
-
-    >>> import numpy as np
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomPerspective
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = RandomPerspective(distortion=0.2)
-    >>> out = transfo(Sample(image=torch.rand((3, 64, 64)), target=np.array([[0.1, 0.1, 0.5, 0.5]])))
-
-    Args:
-        distortion: maximum relative displacement of every image corner (0.2 = up to 20% of the width / height)
-    """
-
     def __init__(self, distortion: float = 0.2) -> None:
         super().__init__()
         self.distortion = distortion
@@ -611,8 +435,6 @@ class RandomPerspective(torch.nn.Module):
             w_img, _, w_mask = perspective_sample(img, np.zeros((0, 4), dtype=np.float32), self.distortion, mask)
             return sample.replace(image=w_img, mask=w_mask)
         if isinstance(target, dict):
-            # Same random warp for every class: the corners are drawn from numpy's RNG, so restoring its state
-            # before every class reproduces the same transformation for the image and each geometry array
             state = np.random.get_state()
             out_target: dict[str, np.ndarray] = {}
             w_img, w_mask = img, mask

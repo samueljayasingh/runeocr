@@ -1,7 +1,3 @@
-
-
-
-
 from collections.abc import Callable
 from typing import Any
 
@@ -60,7 +56,6 @@ class LinkNetFPN(nn.Module):
 
     @staticmethod
     def decoder_block(in_chan: int, out_chan: int, stride: int) -> nn.Sequential:
-        """Creates a LinkNet decoder block"""
         mid_chan = in_chan // 4
         return nn.Sequential(
             nn.Conv2d(in_chan, mid_chan, kernel_size=1, bias=False),
@@ -85,22 +80,6 @@ class LinkNetFPN(nn.Module):
 
 
 class LinkNet(nn.Module, _LinkNet):
-    """LinkNet as described in `"LinkNet: Exploiting Encoder Representations for Efficient Semantic Segmentation"
-    <https://arxiv.org/pdf/1707.03718.pdf>`_.
-
-    Args:
-        feature extractor: the backbone serving as feature extractor
-        bin_thresh: threshold for binarization of the output feature map
-        box_thresh: minimal objectness score to consider a box
-        head_chans: number of channels in the head layers
-        assume_straight_pages: if True, fit straight bounding boxes only
-        exportable: onnx exportable returns only logits
-        cfg: the configuration dict of the model
-        class_names: list of class names
-        mask_empty_classes: if True, a class without any box in an image is masked out of the loss (use it for
-            partially annotated data); by default the absence is supervised as background
-    """
-
     def __init__(
         self,
         feat_extractor: IntermediateLayerGetter,
@@ -122,14 +101,11 @@ class LinkNet(nn.Module, _LinkNet):
         self.assume_straight_pages = assume_straight_pages
 
         self.feat_extractor = feat_extractor
-        # Identify the number of channels for the FPN initialization
         self.feat_extractor.eval()
         with torch.no_grad():
             in_shape = (3, 512, 512)
             out = self.feat_extractor(torch.zeros((1, *in_shape)))
-            # Get the shapes of the extracted feature maps
             _shapes = [v.shape[1:] for _, v in out.items()]
-            # Prepend the expected shapes of the first encoder
             _shapes = [(_shapes[0][0], in_shape[1] // 4, in_shape[2] // 4)] + _shapes
         self.feat_extractor.train()
 
@@ -152,7 +128,6 @@ class LinkNet(nn.Module, _LinkNet):
         )
 
         for n, m in self.named_modules():
-            # Don't override the initialization of the backbone
             if n.startswith("feat_extractor."):
                 continue
             if isinstance(m, (nn.Conv2d, nn.ConvTranspose2d)):
@@ -164,12 +139,6 @@ class LinkNet(nn.Module, _LinkNet):
                 m.bias.data.zero_()
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
     def forward(
@@ -195,7 +164,6 @@ class LinkNet(nn.Module, _LinkNet):
             out["out_map"] = prob_map
 
         if target is None or return_preds:
-            # Disable for torch.compile compatibility
             @torch.compiler.disable
             def _postprocess(prob_map: torch.Tensor) -> list[dict[str, Any]]:
                 return [
@@ -203,7 +171,6 @@ class LinkNet(nn.Module, _LinkNet):
                     for preds in self.postprocessor(prob_map.detach().cpu().permute((0, 2, 3, 1)).numpy())
                 ]
 
-            # Post-process boxes (keep only text predictions)
             out["preds"] = _postprocess(prob_map)
 
         if target is not None:
@@ -220,49 +187,29 @@ class LinkNet(nn.Module, _LinkNet):
         alpha: float = 0.5,
         eps: float = 1e-8,
     ) -> torch.Tensor:
-        """Compute linknet loss, BCE with boosted box edges or focal loss. Focal loss implementation based on
-        <https://github.com/tensorflow/addons/>`_.
-
-        Args:
-            out_map: output feature map of the model of shape (N, num_classes, H, W)
-            target: list of dictionary where each dict has a `boxes` and a `flags` entry
-            gamma: modulating factor in the focal loss formula
-            alpha: balancing factor in the focal loss formula
-            eps: epsilon factor in dice loss
-
-        Returns:
-            A loss tensor
-        """
         _target, _mask = self.build_target(target, out_map.shape[1:])  # type: ignore[arg-type]
 
         seg_target, seg_mask = torch.from_numpy(_target).to(dtype=out_map.dtype), torch.from_numpy(_mask)
         seg_target, seg_mask = seg_target.to(out_map.device), seg_mask.to(out_map.device)
         seg_mask = seg_mask.to(dtype=torch.float32)
         if not torch.any(seg_mask):
-            # Fully masked batch: nothing to supervise
             return out_map.sum() * 0
 
         bce_loss = F.binary_cross_entropy_with_logits(out_map, seg_target, reduction="none")
         proba_map = torch.sigmoid(out_map)
 
-        # Focal loss
         if gamma < 0:
             raise ValueError("Value of gamma should be greater than or equal to zero.")
         p_t = proba_map * seg_target + (1 - proba_map) * (1 - seg_target)
         alpha_t = alpha * seg_target + (1 - alpha) * (1 - seg_target)
-        # Unreduced version
         focal_loss = alpha_t * (1 - p_t) ** gamma * bce_loss
-        # Class reduced
         focal_loss = (seg_mask * focal_loss).sum((0, 1, 2, 3)) / seg_mask.sum((0, 1, 2, 3))
 
-        # Compute dice loss for each class
         dice_map = torch.softmax(out_map, dim=1) if len(self.class_names) > 1 else proba_map
-        # Class reduced
         inter = (seg_mask * dice_map * seg_target).sum((0, 2, 3))
         cardinality = (seg_mask * (dice_map + seg_target)).sum((0, 2, 3))
         dice_loss = (1 - 2 * inter / (cardinality + eps)).mean()
 
-        # Return the full loss (equal sum of focal loss and dice loss)
         return focal_loss + dice_loss
 
 
@@ -277,7 +224,6 @@ def _linknet(
 ) -> LinkNet:
     pretrained_backbone = pretrained_backbone and not pretrained
 
-    # Build the feature extractor
     backbone = backbone_fn(pretrained_backbone)
     feat_extractor = IntermediateLayerGetter(
         backbone,
@@ -288,12 +234,8 @@ def _linknet(
     else:
         kwargs["class_names"] = sorted(kwargs["class_names"])
 
-    # Build the model
     model = LinkNet(feat_extractor, cfg=default_cfgs[arch], **kwargs)
-    # Load pretrained parameters
     if pretrained:
-        # The number of class_names is not the same as the number of classes in the pretrained model =>
-        # remove the layer weights
         _ignore_keys = (
             ignore_keys if kwargs["class_names"] != default_cfgs[arch].get("class_names", [CLASS_NAME]) else None
         )
@@ -303,22 +245,6 @@ def _linknet(
 
 
 def linknet_resnet18(pretrained: bool = False, **kwargs: Any) -> LinkNet:
-    """LinkNet as described in `"LinkNet: Exploiting Encoder Representations for Efficient Semantic Segmentation"
-    <https://arxiv.org/pdf/1707.03718.pdf>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import linknet_resnet18
-    >>> model = linknet_resnet18(pretrained=True).eval()
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the LinkNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _linknet(
         "linknet_resnet18",
         pretrained,
@@ -333,22 +259,6 @@ def linknet_resnet18(pretrained: bool = False, **kwargs: Any) -> LinkNet:
 
 
 def linknet_resnet34(pretrained: bool = False, **kwargs: Any) -> LinkNet:
-    """LinkNet as described in `"LinkNet: Exploiting Encoder Representations for Efficient Semantic Segmentation"
-    <https://arxiv.org/pdf/1707.03718.pdf>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import linknet_resnet34
-    >>> model = linknet_resnet34(pretrained=True).eval()
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the LinkNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _linknet(
         "linknet_resnet34",
         pretrained,
@@ -363,22 +273,6 @@ def linknet_resnet34(pretrained: bool = False, **kwargs: Any) -> LinkNet:
 
 
 def linknet_resnet50(pretrained: bool = False, **kwargs: Any) -> LinkNet:
-    """LinkNet as described in `"LinkNet: Exploiting Encoder Representations for Efficient Semantic Segmentation"
-    <https://arxiv.org/pdf/1707.03718.pdf>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import linknet_resnet50
-    >>> model = linknet_resnet50(pretrained=True).eval()
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the LinkNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _linknet(
         "linknet_resnet50",
         pretrained,

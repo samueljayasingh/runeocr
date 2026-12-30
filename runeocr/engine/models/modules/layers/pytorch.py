@@ -1,7 +1,3 @@
-
-
-
-
 import numpy as np
 import torch
 import torch.nn as nn
@@ -11,10 +7,6 @@ __all__ = ["FASTConvLayer", "DropPath", "AdaptiveAvgPool2d", "ChannelLayerNorm",
 
 
 class DropPath(nn.Module):
-    """
-    DropPath (Drop Connect) layer. This is a stochastic version of the identity layer.
-    """
-
     # Borrowed from https://github.com/huggingface/pytorch-image-models/blob/main/timm/layers/drop.py
     def __init__(self, drop_prob: float = 0.0, scale_by_keep: bool = True):
         super(DropPath, self).__init__()
@@ -25,7 +17,7 @@ class DropPath(nn.Module):
         if self.drop_prob == 0.0 or not self.training:
             return x
         keep_prob = 1 - self.drop_prob
-        shape = (x.shape[0],) + (1,) * (x.ndim - 1)  # work with different dimensions
+        shape = (x.shape[0],) + (1,) * (x.ndim - 1)
         random_tensor = x.new_empty(shape).bernoulli_(keep_prob)
         if keep_prob > 0.0 and self.scale_by_keep:
             random_tensor.div_(keep_prob)
@@ -33,10 +25,6 @@ class DropPath(nn.Module):
 
 
 class AdaptiveAvgPool2d(nn.Module):
-    """
-    Custom AdaptiveAvgPool2d implementation which is ONNX and `torch.compile` compatible.
-    """
-
     def __init__(self, output_size):
         super().__init__()
         self.output_size = output_size
@@ -48,23 +36,15 @@ class AdaptiveAvgPool2d(nn.Module):
         out = torch.empty((N, C, H_out, W_out), device=x.device, dtype=x.dtype)
         for oh in range(H_out):
             start_h = (oh * H) // H_out
-            end_h = ((oh + 1) * H + H_out - 1) // H_out  # ceil((oh+1)*H / H_out)
+            end_h = ((oh + 1) * H + H_out - 1) // H_out
             for ow in range(W_out):
                 start_w = (ow * W) // W_out
-                end_w = ((ow + 1) * W + W_out - 1) // W_out  # ceil((ow+1)*W / W_out)
-                # average over the window
+                end_w = ((ow + 1) * W + W_out - 1) // W_out
                 out[:, :, oh, ow] = x[:, :, start_h:end_h, start_w:end_w].mean(dim=(-2, -1))
         return out
 
 
 class ChannelLayerNorm(nn.Module):
-    """
-    A LayerNorm variant, popularized by Transformers, that performs point-wise mean and
-    variance normalization over the channel dimension for inputs that have shape
-    (batch_size, channels, height, width).
-    https://github.com/facebookresearch/ConvNeXt/blob/d1fa8f6fef0a165b27399986cc2bdacc92777e40/models/convnext.py#L119
-    """
-
     def __init__(self, normalized_shape: int, eps: float = 1e-6):
         super().__init__()
         self.weight = nn.Parameter(torch.ones(normalized_shape))
@@ -90,27 +70,6 @@ def _deform_conv2d(
     dilation: tuple[int, int],
     mask: torch.Tensor,
 ) -> torch.Tensor:
-    """Modulated deformable convolution (DCNv2).
-
-    Numerically equivalent to `torchvision.ops.deform_conv2d` (same offset/mask channel layout and bilinear
-    convention) but built only from `grid_sample` + `conv2d`, so the model is ONNX-exportable (the
-    `torchvision::deform_conv2d` operator has no ONNX symbolic). `offset` is laid out as torchvision
-    expects: for kernel position `k = kh * Kw + kw`, `offset[:, 2 * k]` is the vertical offset and
-    `offset[:, 2 * k + 1]` the horizontal one; `mask[:, k]` is the modulation.
-
-    Args:
-        x: input feature map, shape (N, C, H, W)
-        offset: sampling offsets, shape (N, 2 * Kh * Kw, Ho, Wo)
-        weight: convolution weight, shape (Cout, C, Kh, Kw)
-        bias: convolution bias, shape (Cout,)
-        stride: convolution stride (sh, sw)
-        padding: convolution padding (ph, pw)
-        dilation: convolution dilation (dh, dw)
-        mask: modulation mask, shape (N, Kh * Kw, Ho, Wo)
-
-    Returns:
-        the output feature map, shape (N, Cout, Ho, Wo)
-    """
     _, _, h, w = x.shape
     cout, _, kh, kw = weight.shape
     sh, sw = stride
@@ -118,7 +77,6 @@ def _deform_conv2d(
     dh, dw = dilation
     ho, wo = offset.shape[-2], offset.shape[-1]
 
-    # Base sampling location of each output position in the input plane (before kernel/dilation and offset)
     base_y = (torch.arange(ho, device=x.device, dtype=x.dtype) * sh - ph).view(1, ho, 1)
     base_x = (torch.arange(wo, device=x.device, dtype=x.dtype) * sw - pw).view(1, 1, wo)
     norm_y, norm_x = max(h - 1, 1), max(w - 1, 1)
@@ -129,7 +87,6 @@ def _deform_conv2d(
             k = kh_i * kw + kw_i
             sample_y = base_y + kh_i * dh + offset[:, 2 * k, :, :]
             sample_x = base_x + kw_i * dw + offset[:, 2 * k + 1, :, :]
-            # Normalize to [-1, 1] for grid_sample with align_corners=True (zero padding out of bounds)
             grid = torch.stack((2.0 * sample_x / norm_x - 1.0, 2.0 * sample_y / norm_y - 1.0), dim=-1)
             sampled = F.grid_sample(x, grid, mode="bilinear", padding_mode="zeros", align_corners=True)
             sampled = sampled * mask[:, k : k + 1, :, :]
@@ -138,18 +95,6 @@ def _deform_conv2d(
 
 
 class DCNv2(nn.Module):
-    """Modulated deformable convolution (v2).
-
-    Args:
-        in_channels: number of channels in the input feature map
-        out_channels: number of channels produced by the convolution
-        kernel_size: size of the convolving kernel
-        stride: stride of the convolution
-        padding: zero-padding added to both sides of the input
-        dilation: spacing between kernel elements
-        deformable_groups: number of deformable group partitions
-    """
-
     def __init__(
         self,
         in_channels: int,
@@ -173,10 +118,6 @@ class DCNv2(nn.Module):
         self.reset_parameters()
 
     def reset_parameters(self) -> None:
-        # Standard DCN initialization: the regular conv weight is initialized like a vanilla conv, while
-        # the offset/mask predictor is zero-initialized so the layer starts as a plain convolution
-        # (offsets = 0, modulation = 0.5). Without this, weight/bias keep their uninitialized
-        # torch.empty values, which makes the deformable conv explode and the loss diverge to NaN.
         n = self.weight.shape[1]
         for k in self.weight.shape[2:]:
             n *= k
@@ -195,8 +136,6 @@ class DCNv2(nn.Module):
 
 
 class FASTConvLayer(nn.Module):
-    """Convolutional layer used in the TextNet and FAST architectures"""
-
     def __init__(
         self,
         in_channels: int,

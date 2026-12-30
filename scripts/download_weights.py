@@ -1,8 +1,3 @@
-"""Download model weights ahead of time into runeocr/models/engine (needs HF_TOKEN for the private weights repo).
-
-Usage: python scripts/download_weights.py [arch ...]   (no args = the models RuneOCR uses)
-"""
-
 import sys
 import traceback
 
@@ -27,9 +22,9 @@ GROUPS = [
 
 
 DEFAULT_ARCHS = {
-    "db_mobilenet_v3_large", "crnn_mobilenet_v3_small",  # fast
-    "db_resnet50", "parseq",  # accurate
-    "lw_detr_s", "tablecenternet",  # layout and tables
+    "db_mobilenet_v3_large", "crnn_mobilenet_v3_small",
+    "fast_base", "parseq",
+    "lw_detr_s", "tablecenternet",
 }
 
 

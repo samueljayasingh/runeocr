@@ -1,7 +1,3 @@
-
-
-
-
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -22,11 +18,6 @@ __all__ = ["TablePredictor"]
 
 
 def _crop_region(page: np.ndarray, region: Any) -> tuple[np.ndarray, np.ndarray, int] | None:
-    """Rectify a page-relative table region to an upright crop with a margin of page context
-
-    Returns:
-        the crop, the page-to-crop perspective transform and the margin in pixels, or None for a degenerate region
-    """
     h, w = page.shape[:2]
     src = as_polygons([region])[0] * np.array([w, h], dtype=np.float32)
     crop_w = int(round(max(np.linalg.norm(src[1] - src[0]), np.linalg.norm(src[2] - src[3]))))
@@ -41,17 +32,6 @@ def _crop_region(page: np.ndarray, region: Any) -> tuple[np.ndarray, np.ndarray,
 
 
 class TablePredictor(nn.Module):
-    """Implements an object able to recognize the cell structure of tables in a document.
-
-    Args:
-        pre_processor: transform inputs for easier batched model inference
-        model: core table-structure-recognition architecture
-        chunk_size: the maximum number of table images decoded and processed at once (32 by default). Longer
-            inputs, lazy page sources (cf. `DocumentFile.from_images(..., lazy=True)`) and iterators are processed
-            chunk by chunk, with a memory footprint that does not grow with the number of table images. It is rounded
-            up to a multiple of the batch size, so that the predictions are the same as in a single pass.
-    """
-
     def __init__(
         self,
         pre_processor: PreProcessor,
@@ -67,16 +47,6 @@ class TablePredictor(nn.Module):
 
     @torch.inference_mode()
     def forward(self, pages: Sequence[np.ndarray] | Iterable[np.ndarray], **kwargs: Any) -> list[dict[str, Any]]:
-        """Recognize the cell structure of table images
-
-        Args:
-            pages: a list of table images (numpy arrays of shape H x W x C), a lazy page source
-                (cf. `DocumentFile.from_images(..., lazy=True)`) or any iterable of images
-            **kwargs: keyword arguments forwarded to the model
-
-        Returns:
-            the structure of each table: `{"cells", "num_rows", "num_cols"}`
-        """
         return predict_by_chunks(
             lambda chunk: self._predict(chunk, **kwargs), pages, self.chunk_size, self.pre_processor.batch_size
         )
@@ -85,11 +55,9 @@ class TablePredictor(nn.Module):
     def _predict(self, pages: list[np.ndarray], **kwargs: Any) -> list[dict[str, Any]]:
         if len(pages) == 0:
             return []
-        # Extract parameters from the preprocessor
         preserve_aspect_ratio = self.pre_processor.resize.preserve_aspect_ratio
         symmetric_pad = self.pre_processor.resize.symmetric_pad
         assume_straight_pages = self.model.assume_straight_pages
-        # Dimension check
         if any(page.ndim != 3 for page in pages):
             raise ValueError("incorrect input shape: all pages are expected to be multi-channel 2D images.")
 
@@ -111,21 +79,20 @@ class TablePredictor(nn.Module):
 
         results: list[dict[str, Any]] = []
         for pred, rect in zip(preds, rectified):
-            polygons = rect["polygons"]  # * np.array([w, h], dtype=np.float32)  # relative -> absolute pixels
+            polygons = rect["polygons"]
             scores, logical = pred["scores"], pred["logical"]
             cells, max_row, max_col = [], -1, -1
             for poly, score, lc in zip(polygons, scores, logical):
                 start_col, end_col, start_row, end_row = (int(v) for v in lc)
                 max_row, max_col = max(max_row, end_row), max(max_col, end_col)
                 cells.append({
-                    "geometry": poly.tolist(),  # 4 points (TL, TR, BR, BL) in relative coordinates
+                    "geometry": poly.tolist(),
                     "score": float(score),
                     "row_start": start_row,
                     "row_end": end_row,
                     "col_start": start_col,
                     "col_end": end_col,
                 })
-            # logical coordinates are 0-indexed, so the table size is the largest index + 1 (0 if no cells)
             results.append({"cells": cells, "num_rows": max_row + 1, "num_cols": max_col + 1})
         return results
 
@@ -138,22 +105,6 @@ class TablePredictor(nn.Module):
         class_name: str = "Table",
         **kwargs: Any,
     ) -> list[list[dict[str, Any]]]:
-        """Recognize the tables a layout model located on pages, and assign the words of the pages to their cells
-
-        Each table region (straight box or polygon) is rectified to an upright crop, and the words lying in it are
-        assigned to the cells and complete the grid (cf. :func:`~runeocr.engine.models.table_structure.grid.fill_table_grid`).
-
-        Args:
-            pages: the page images
-            regions: the per-page layout predictions `{"class_names", "boxes", "scores"}` (None for none)
-            word_boxes: the per-page word boxes, of shape (N, 4) or (N, 4, 2) in relative coordinates
-            class_name: the layout class of the table regions
-            **kwargs: keyword arguments forwarded to the model
-
-        Returns:
-            a per-page list of tables `{"cells": [...], "num_rows": int, "num_cols": int}` in page-relative
-            coordinates, each cell listing the page indices of its words in reading order (`"words"`)
-        """
         crops, meta = [], []
         for p_idx, (page, region) in enumerate(zip(pages, regions)):
             region = region or {}
@@ -179,7 +130,6 @@ class TablePredictor(nn.Module):
         pad: int,
         word_boxes: np.ndarray | None,
     ) -> dict[str, Any] | None:
-        """Assemble the table of a region crop with the words of the page, in page-relative coordinates"""
         (crop_h, crop_w), (h, w) = crop_shape, page_shape
         if len(grid["cells"]) == 0:
             return None
@@ -187,7 +137,6 @@ class TablePredictor(nn.Module):
         def in_region(points: np.ndarray) -> np.ndarray:
             return np.flatnonzero(np.all((points >= pad) & (points <= [crop_w - pad, crop_h - pad]), axis=1))
 
-        # Cells in crop pixels; the ones centered in the context margin belong to the neighbouring content
         polys = as_polygons([cell["geometry"] for cell in grid["cells"]]) * [crop_w, crop_h]
         keep = in_region(polys.mean(axis=1))
         if keep.size == 0:
@@ -196,10 +145,8 @@ class TablePredictor(nn.Module):
         logic = np.array([[c["row_start"], c["row_end"], c["col_start"], c["col_end"]] for c in cells])
         geometric_logic = getattr(getattr(self.model, "postprocessor", None), "geometric_logic", False)
         if geometric_logic:
-            # Index the rows / columns from the cell edges (TableCenterNet logic is ordered columns first)
             by_col = _logic_from_geometry(polys, logic[:, [2, 3, 0, 1]])
             logic = by_col[:, [2, 3, 0, 1]]
-        # Words of the region, in crop pixels
         word_idcs, words = np.zeros(0, dtype=np.int64), np.zeros((0, 4))
         if word_boxes is not None and len(word_boxes) > 0:
             pts = as_polygons(word_boxes) * np.array([w, h], dtype=np.float32)
@@ -209,14 +156,13 @@ class TablePredictor(nn.Module):
         boxes, cell_logic, cell_words, origin = fill_table_grid(
             np.concatenate([polys.min(axis=1), polys.max(axis=1)], axis=1), logic, words
         )
-        # Crop pixels -> page-relative coordinates
         corners = boxes[:, [[0, 1], [2, 1], [2, 3], [0, 3]]].reshape(1, -1, 2).astype(np.float32)
         page_polys = cv2.perspectiveTransform(corners, np.linalg.inv(transform)).reshape(-1, 4, 2) / [w, h]
         return {
             "cells": [
                 {
                     "geometry": poly.tolist(),
-                    "score": None if source < 0 else float(cells[source]["score"]),  # None for a cell made from words
+                    "score": None if source < 0 else float(cells[source]["score"]),
                     "row_start": int(rs),
                     "row_end": int(re),
                     "col_start": int(cs),

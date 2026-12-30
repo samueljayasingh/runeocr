@@ -1,7 +1,3 @@
-
-
-
-
 # Credits: architecture adapted from "Rewrite the Stars" (https://github.com/ma-xu/Rewrite-the-Stars) as
 # used by TableCenterNet (https://github.com/dreamy-xay/TableCenterNet).
 
@@ -32,8 +28,6 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class ConvBN(nn.Sequential):
-    """A convolution optionally followed by batch-norm (the conv keeps its bias, as in the reference)."""
-
     def __init__(
         self,
         in_planes: int,
@@ -55,9 +49,6 @@ class ConvBN(nn.Sequential):
 
 
 class Block(nn.Module):
-    """StarNet block: depth-wise conv, the element-wise "star" multiplication of two linear branches,
-    a projection and a residual connection."""
-
     def __init__(self, dim: int, mlp_ratio: int = 4, drop_path: float = 0.0):
         super().__init__()
         self.dwconv = ConvBN(dim, dim, 7, 1, 3, groups=dim, with_bn=True)
@@ -78,19 +69,6 @@ class Block(nn.Module):
 
 
 class StarNet(nn.Sequential):
-    """Implements the StarNet architecture from `"Rewrite the Stars" <https://arxiv.org/abs/2403.19967>`_.
-
-    Args:
-        base_dim: channel width of the first stage (doubles every stage)
-        depths: number of blocks in each of the four stages
-        mlp_ratio: expansion ratio of the star-multiplication branches
-        drop_path_rate: maximum stochastic-depth rate (linearly scaled across blocks)
-        stem_dim: number of channels produced by the stem
-        num_classes: number of output classes of the classification head
-        include_top: whether to add the classification head
-        cfg: the configuration dict of the model
-    """
-
     def __init__(
         self,
         base_dim: int = 32,
@@ -130,7 +108,7 @@ class StarNet(nn.Sequential):
             )
 
         super().__init__(*_layers)
-        self.channels = channels  # [stem_dim, base_dim, base_dim*2, base_dim*4, base_dim*8]
+        self.channels = channels
         self.cfg = cfg
 
         self.apply(self._init_weights)
@@ -146,12 +124,6 @@ class StarNet(nn.Sequential):
             nn.init.constant_(m.weight, 1.0)
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
 
@@ -169,12 +141,8 @@ def _starnet(
     _cfg["classes"] = kwargs["classes"]
     kwargs.pop("classes")
 
-    # Build the model
     model = StarNet(**kwargs)
-    # Load pretrained parameters
     if pretrained:
-        # The number of classes is not the same as the number of classes in the pretrained model =>
-        # remove the last layer weights
         _ignore_keys = ignore_keys if kwargs["num_classes"] != len(default_cfgs[arch]["classes"]) else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -184,18 +152,4 @@ def _starnet(
 
 
 def starnet_s3(pretrained: bool = False, **kwargs: Any) -> StarNet:
-    """StarNet-S3 from `"Rewrite the Stars" <https://arxiv.org/abs/2403.19967>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import starnet_s3
-    >>> model = starnet_s3(pretrained=False)
-    >>> out = model(torch.rand((1, 3, 32, 32), dtype=torch.float32))
-
-    Args:
-        pretrained: boolean, True if model is pretrained
-        **kwargs: keyword arguments of the StarNet architecture
-
-    Returns:
-        A StarNet-S3 model
-    """
     return _starnet("starnet_s3", pretrained, ignore_keys=["5.3.weight", "5.3.bias"], **kwargs)

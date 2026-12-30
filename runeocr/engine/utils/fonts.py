@@ -1,7 +1,3 @@
-
-
-
-
 import logging
 import platform
 from functools import lru_cache
@@ -18,15 +14,15 @@ _FONT_CANDIDATES: dict[str, tuple[str, ...]] = {
         "NotoSans-Regular.ttf",
         "LiberationSans-Regular.ttf",
         "FreeSans.ttf",
-        "FreeMono.ttf",  # legacy default
+        "FreeMono.ttf",
     ),
     "Darwin": (
         "Arial Unicode.ttf",
         "Helvetica.ttc",
-        "Arial.ttf",  # legacy default
+        "Arial.ttf",
     ),
     "Windows": (
-        "arial.ttf",  # legacy default
+        "arial.ttf",
         "segoeui.ttf",
         "tahoma.ttf",
     ),
@@ -42,29 +38,17 @@ def _is_available(font_family: str) -> bool:
 
 
 def get_font_candidates() -> tuple[str, ...]:
-    """List the recommended fonts which are installed on this system."""
     candidates = _FONT_CANDIDATES.get(platform.system(), _FONT_CANDIDATES["Linux"])
     return tuple(family for family in candidates if _is_available(family))
 
 
 @lru_cache(maxsize=1)
 def _resolve_default_font_family() -> str | None:
-    """Find the first available candidate font for this platform."""
     candidates = get_font_candidates()
     return candidates[0] if candidates else None
 
 
 def get_font(font_family: str | None = None, font_size: int = 13) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    """Resolves a compatible ImageFont for the system
-
-    Args:
-        font_family: the font family (or path to a font file) to use. If None,
-            the best available system font is picked automatically.
-        font_size: the size of the font upon rendering
-
-    Returns:
-        the Pillow font
-    """
     if font_family is not None:
         return ImageFont.truetype(font_family, font_size)
 
@@ -72,7 +56,6 @@ def get_font(font_family: str | None = None, font_size: int = 13) -> ImageFont.F
     if default_family is not None:
         return ImageFont.truetype(default_family, font_size)
 
-    # Last resort: Pillow's built-in font.
     try:
         return ImageFont.load_default(size=font_size)
     except TypeError:  # pragma: no cover

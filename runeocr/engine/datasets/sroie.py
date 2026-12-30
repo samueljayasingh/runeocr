@@ -1,7 +1,3 @@
-
-
-
-
 import csv
 import os
 from pathlib import Path
@@ -17,25 +13,6 @@ __all__ = ["SROIE"]
 
 
 class SROIE(VisionDataset):
-    """SROIE dataset from `"ICDAR2019 Competition on Scanned Receipt OCR and Information Extraction"
-    <https://arxiv.org/pdf/2103.10213.pdf>`_.
-
-    .. image:: weights://
-        :align: center
-
-    >>> from runeocr.engine.datasets import SROIE
-    >>> train_set = SROIE(train=True, download=True)
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        train: whether the subset should be the training one
-        use_polygons: whether polygons should be considered as rotated bounding box (instead of straight ones)
-        recognition_task: whether the dataset should be used for recognition task
-        detection_task: whether the dataset should be used for detection task
-        **kwargs: keyword arguments from `VisionDataset`.
-    """
-
     TRAIN = (
         "weights://",
         "d4fa9e60abb03500d83299c845b9c87fd9c9430d1aeac96b83c5d0bb0ab27f6f",
@@ -79,7 +56,6 @@ class SROIE(VisionDataset):
         for img_path in tqdm(
             iterable=os.listdir(tmp_root), desc="Preparing and Loading SROIE", total=len(os.listdir(tmp_root))
         ):
-            # File existence check
             if not os.path.exists(os.path.join(tmp_root, img_path)):
                 raise FileNotFoundError(f"unable to locate {os.path.join(tmp_root, img_path)}")
 
@@ -88,14 +64,11 @@ class SROIE(VisionDataset):
                 _rows = [row for row in list(csv.reader(f, delimiter=",")) if len(row) > 0]
 
             labels = [",".join(row[8:]) for row in _rows]
-            # reorder coordinates (8 -> (4,2) ->
-            # (x, y) coordinates of top left, top right, bottom right, bottom left corners) and filter empty lines
             coords: np.ndarray = np.stack(
                 [np.array(list(map(int, row[:8])), dtype=np_dtype).reshape((4, 2)) for row in _rows], axis=0
             )
 
             if not use_polygons:
-                # xmin, ymin, xmax, ymax
                 coords = np.concatenate((coords.min(axis=1), coords.max(axis=1)), axis=1)
 
             if recognition_task:

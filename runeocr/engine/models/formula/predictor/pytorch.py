@@ -1,7 +1,3 @@
-
-
-
-
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -18,7 +14,6 @@ __all__ = ["FormulaPredictor"]
 
 
 def _crop_region(page: np.ndarray, region: np.ndarray) -> np.ndarray | None:
-    """Crop a page-relative region, a straight box (4,) or a polygon (4, 2), None for a degenerate region"""
     region = np.asarray(region, dtype=np.float32)
     if region.ndim == 1:
         crop = extract_crops(page, np.clip(region, 0, 1)[None])[0]
@@ -28,20 +23,6 @@ def _crop_region(page: np.ndarray, region: np.ndarray) -> np.ndarray | None:
 
 
 class FormulaPredictor(nn.Module):
-    """Implements an object able to recognize mathematical formulas as LaTeX strings
-
-    Each formula image is resized (keeping its aspect ratio), padded and normalized. The margins around a formula
-    (e.g. of a layout region) are kept: the model is trained to read formulas with margins.
-
-    Args:
-        pre_processor: transform inputs for easier batched model inference
-        model: core formula recognition architecture
-        chunk_size: the maximum number of formula images decoded and processed at once (128 by default). Longer
-            inputs, lazy page sources (cf. `DocumentFile.from_images(..., lazy=True)`) and iterators are processed
-            chunk by chunk, with a memory footprint that does not grow with the number of images. It is rounded
-            up to a multiple of the batch size, so that the predictions are the same as in a single pass.
-    """
-
     def __init__(
         self,
         pre_processor: PreProcessor,
@@ -61,16 +42,6 @@ class FormulaPredictor(nn.Module):
         crops: Sequence[np.ndarray] | Iterable[np.ndarray],
         **kwargs: Any,
     ) -> list[tuple[str, float]]:
-        """Recognize the formula of each image
-
-        Args:
-            crops: a list of formula images (numpy arrays of shape H x W x C), a lazy page source
-                (cf. `DocumentFile.from_images(..., lazy=True)`) or any iterable of images
-            **kwargs: keyword arguments forwarded to the model
-
-        Returns:
-            the LaTeX string (tokens separated by spaces) and the confidence of each image
-        """
         return predict_by_chunks(
             lambda chunk: self._predict(chunk, **kwargs), crops, self.chunk_size, self.pre_processor.batch_size
         )
@@ -79,7 +50,6 @@ class FormulaPredictor(nn.Module):
     def _predict(self, crops: Sequence[np.ndarray], **kwargs: Any) -> list[tuple[str, float]]:
         if len(crops) == 0:
             return []
-        # Dimension check
         if any(crop.ndim != 3 for crop in crops):
             raise ValueError("incorrect input shape: all crops are expected to be multi-channel 2D images.")
         empty = next((crop for crop in crops if not all(s > 0 for s in crop.shape)), None)
@@ -102,18 +72,6 @@ class FormulaPredictor(nn.Module):
         class_name: str = "Formula",
         **kwargs: Any,
     ) -> list[list[dict[str, Any]]]:
-        """Recognize the formulas a layout model located on pages
-
-        Args:
-            pages: the page images
-            regions: the per-page layout predictions `{"class_names", "boxes", "scores"}` (None for none)
-            class_name: the layout class of the formula regions
-            **kwargs: keyword arguments forwarded to the model
-
-        Returns:
-            a per-page list of formulas `{"geometry", "value", "confidence", "score"}`, with the geometry of the
-            layout region (page-relative) and its layout score
-        """
         crops: list[np.ndarray] = []
         meta: list[tuple[int, np.ndarray, float | None]] = []
         for p_idx, (page, region) in enumerate(zip(pages, regions)):

@@ -1,7 +1,3 @@
-
-
-
-
 import math
 from collections.abc import Callable
 from copy import deepcopy
@@ -70,15 +66,6 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 def _obb_covariance_components(boxes: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Compute the components (a, b, c) of the Gaussian covariance matrix [[a, c], [c, b]] associated with
-    oriented boxes in (cx, cy, w, h, sinθ, cosθ) format, following ProbIoU (https://arxiv.org/abs/2106.06072).
-
-    Args:
-        boxes: (..., 6) tensor of oriented boxes
-
-    Returns:
-        a, b, c: (...,) tensors of covariance components
-    """
     w = boxes[..., 2].clamp(min=1e-6)
     h = boxes[..., 3].clamp(min=1e-6)
     rot = F.normalize(boxes[..., 4:6], dim=-1, eps=1e-6)
@@ -102,23 +89,6 @@ def _probiou(
     scale: float = 1.0,
     eps: float = 1e-7,
 ) -> torch.Tensor:
-    """Compute the probabilistic IoU between oriented boxes in (cx, cy, w, h, sinθ, cosθ) format,
-    as described in `"Gaussian Bounding Boxes and Probabilistic IoU" <https://arxiv.org/abs/2106.06072>`_.
-
-    Args:
-        boxes1: (N, 6) tensor of oriented boxes
-        boxes2: (M, 6) tensor of oriented boxes (M = N if `pairwise` is False)
-        pairwise: if True, return the (N, M) matrix of IoUs, otherwise the element-wise (N,) IoUs
-        scale: factor applied to the spatial components (cx, cy, w, h) before computing the IoU.
-            ProbIoU is mathematically scale-invariant, but the stabilizing `eps` terms are not: in
-            normalized [0, 1] coordinates the covariance terms of small boxes (e.g. checkboxes) fall
-            below `eps` and the result degenerates (non-overlapping small boxes can score ~1).
-        eps: small value for numerical stability
-
-    Returns:
-        probiou: (N,) or (N, M) tensor of IoU-like similarities in [0, 1]
-    """
-    # AMP safe-guard
     boxes1 = boxes1.float()
     boxes2 = boxes2.float()
 
@@ -132,8 +102,8 @@ def _probiou(
     a2, b2, c2 = _obb_covariance_components(boxes2)
 
     if pairwise:
-        x1, y1, a1, b1, c1 = (t.unsqueeze(-1) for t in (x1, y1, a1, b1, c1))  # (N, 1)
-        x2, y2, a2, b2, c2 = (t.unsqueeze(-2) for t in (x2, y2, a2, b2, c2))  # (1, M)
+        x1, y1, a1, b1, c1 = (t.unsqueeze(-1) for t in (x1, y1, a1, b1, c1))
+        x2, y2, a2, b2, c2 = (t.unsqueeze(-2) for t in (x2, y2, a2, b2, c2))
 
     denom = (a1 + a2) * (b1 + b2) - (c1 + c2).pow(2) + eps
     t1 = ((a1 + a2) * (y1 - y2).pow(2) + (b1 + b2) * (x1 - x2).pow(2)) / denom * 0.25
@@ -150,14 +120,6 @@ def _probiou(
 
 
 class LWDETRBackbone(nn.Module):
-    """Backbone of LW-DETR, based on a ViT Det architecture. The backbone is used as feature extractor.
-
-    Args:
-        encoder_fn: the function to build the encoder of the backbone, which is a ViT Det architecture
-        out_channels: number of channels in the output feature maps of the backbone.
-        num_blocks: number of blocks in the C2fBottleneck of the projector.
-    """
-
     def __init__(
         self,
         encoder_fn: nn.Module,
@@ -173,7 +135,6 @@ class LWDETRBackbone(nn.Module):
         with torch.no_grad():
             in_shape = (3, 512, 512)
             out = self.encoder(torch.zeros((1, *in_shape)))
-            # Get the number of channels for each feature map output by the backbone
             _shapes = [feat.shape[1] for feat in out]
         self.encoder.train(_is_training)
 
@@ -184,35 +145,21 @@ class LWDETRBackbone(nn.Module):
         )
 
     def _resize_valid_mask(self, mask: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
-        """Resize the valid-pixel mask to feature-map size
-
-        Args:
-            mask: a binary mask of shape [batch_size x H x W], containing True on valid (non-padded) pixels
-            size: the target size (H', W') for the resized mask
-
-        Returns:
-            resized_mask: a binary mask of shape [batch_size x H' x W'], containing True on valid positions
-        """
         if mask.dtype != torch.bool:
             mask = mask.bool()
 
-        valid = mask.float().unsqueeze(1)  # True/1 = valid pixels
+        valid = mask.float().unsqueeze(1)
 
-        # Data-dependent sanity checks
         if self.training:  # pragma: no cover
             if (valid.flatten(1).sum(dim=1) == 0).any():
                 bad = torch.where(valid.flatten(1).sum(dim=1) == 0)[0].tolist()
                 raise RuntimeError(f"Input masks are fully padded before resizing: {bad}")
 
-        # Use max pooling to resize the valid mask:
-        # a pixel in the resized mask is valid if at least one pixel
-        # in the corresponding window in the input mask is valid
         h_in, w_in = int(mask.shape[-2]), int(mask.shape[-1])
         h_out, w_out = int(size[0]), int(size[1])
         kh, kw = h_in // h_out, w_in // w_out
         resized_mask = (F.max_pool2d(valid, kernel_size=(kh, kw), stride=(kh, kw)) > 0).squeeze(1)
 
-        # Data-dependent sanity checks
         if self.training:  # pragma: no cover
             if (~resized_mask).flatten(1).all(dim=1).any():
                 bad = torch.where((~resized_mask).flatten(1).all(dim=1))[0].tolist()
@@ -221,50 +168,14 @@ class LWDETRBackbone(nn.Module):
         return resized_mask
 
     def forward(self, x: torch.Tensor, mask: torch.Tensor | None = None) -> list[tuple[torch.Tensor, torch.Tensor]]:
-        """Forward pass of the backbone.
-
-        Args:
-            x: batched images, of shape [batch_size x 3 x H x W]
-            mask: a binary mask of shape [batch_size x H x W], containing True on valid (non-padded) pixels
-
-        Returns:
-            A list of tuples (feat, mask) for each feature map, where:
-            - feat is the feature map of shape [batch_size x out_channels x H' x W']
-            - mask is the corresponding valid mask of shape [batch_size x H' x W'], True on valid positions
-        """
-        # (H, W, B, C)
         feats = self.encoder(x)
         feats = self.projector(feats)
-        # [(B, C, H, W)]
         if mask is None:  # pragma: no cover
-            # No mask provided: consider every pixel as valid image content
             mask = torch.ones((x.shape[0], x.shape[2], x.shape[3]), dtype=torch.bool, device=x.device)
         return [(feat, self._resize_valid_mask(mask, feat.shape[2:])) for feat in feats]
 
 
 class LWDETR(nn.Module, _LWDETR):
-    """LW-DETR as described in `"LW-DETR: A Transformer Replacement to YOLO for Real-Time Detection"
-    <https://arxiv.org/pdf/2406.03459v1>`_.
-
-    Args:
-        feat_extractor: the backbone of the model, used as feature extractor
-        class_names: list of class names to be detected by the model
-        score_thresh: the score threshold for post-processing the model outputs
-        iou_thresh: the IoU threshold for post-processing the model outputs
-        d_model: the dimension of the model
-        num_queries: the number of object queries
-        group_detr: the number of groups in the group DETR architecture
-        dec_layers: the number of decoder layers
-        sa_num_heads: the number of heads in the self-attention of the decoder
-        ca_num_heads: the number of heads in the cross-attention of the decoder
-        ff_dim: the dimension of the feedforward network in the decoder
-        dec_n_points: the number of sampling points in the deformable attention of the decoder
-        dropout_prob: the dropout probability in the decoder
-        assume_straight_pages: if True, fit straight bounding boxes only
-        exportable: onnx exportable returns only logits
-        cfg: the configuration dict of the model
-    """
-
     def __init__(
         self,
         feat_extractor: LWDETRBackbone,
@@ -287,7 +198,6 @@ class LWDETR(nn.Module, _LWDETR):
         super().__init__()
 
         self.class_names: list[str] = class_names
-        # No background class: the model is trained with a sigmoid-based (IA-BCE) loss
         self.num_classes = len(self.class_names)
         self.cfg = cfg
         self.exportable = exportable
@@ -336,7 +246,6 @@ class LWDETR(nn.Module, _LWDETR):
         )
 
         for n, m in self.named_modules():
-            # Don't override the initialization of the backbone
             if n.startswith("feat_extractor."):
                 continue
 
@@ -362,46 +271,22 @@ class LWDETR(nn.Module, _LWDETR):
                 if m.bias is not None:
                     nn.init.constant_(m.bias, bias_value)
 
-        # Initialize the iterative refinement heads to predict zero deltas (i.e. identity refinement)
-        # at the start of training, to stabilize training in the early stages when the encoder proposals are still noisy
         with torch.no_grad():
             for head in [self.bbox_embed, *self.enc_out_bbox_embed]:
                 last = head.layers[-1]
                 last.weight.zero_()
                 last.bias.zero_()
-                last.bias[5] = 1.0  # cosθ of the rotation delta -> identity rotation
+                last.bias[5] = 1.0
 
-            # The reference point embedding acts as a learned delta composed with the encoder proposals
             self.reference_point_embed.weight.zero_()
-            self.reference_point_embed.weight[:, 5] = 1.0  # cosθ
+            self.reference_point_embed.weight[:, 5] = 1.0
 
     def from_pretrained(self, path_or_url: str, **kwargs: Any) -> None:
-        """Load pretrained parameters onto the model
-
-        Args:
-            path_or_url: the path or URL to the model parameters (checkpoint)
-            **kwargs: additional arguments to be passed to `runeocr.engine.models.utils.load_pretrained_params`
-        """
         load_pretrained_params(self, path_or_url, **kwargs)
 
     def gen_encoder_output_proposals(
         self, enc_output: torch.Tensor, valid_mask: torch.Tensor, spatial_shapes: list[tuple[int, int]]
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Generate the encoder output proposals from encoded enc_output.
-
-        Args:
-            enc_output: Output of the encoder
-            valid_mask: Valid-position mask for `enc_output` (True on valid, non-padded positions)
-            spatial_shapes: Spatial shapes of the feature maps
-
-        Returns:
-            A tuple of feature map and bbox prediction.
-            - object_query: Object query features. Later used to directly predict a bounding box.
-            - output_proposals: Normalized proposals in [0, 1] space.
-                Invalid positions (padding or out-of-bounds) are filled with 0.
-            - invalid_mask: Boolean mask that is True for invalid positions
-                (padded pixels or proposals whose coordinates fall outside (0.01, 0.99)).
-        """
         batch_size = enc_output.shape[0]
         proposals = []
         _cur = 0
@@ -422,7 +307,6 @@ class LWDETR(nn.Module, _LWDETR):
                 device=enc_output.device,
             ).view(1, 1, 1, 2)
 
-            # Canvas-normalized center coordinates
             grid = (grid + 0.5) / scale
             width_height = torch.ones_like(grid) * 0.05 * (2.0**level)
             sin = torch.zeros_like(grid[..., :1])
@@ -467,11 +351,9 @@ class LWDETR(nn.Module, _LWDETR):
             reference_points = self.reference_point_embed.weight
             query_feat = self.query_feat.weight
         else:
-            # only use one group in inference
             reference_points = self.reference_point_embed.weight[: self.num_queries]
             query_feat = self.query_feat.weight[: self.num_queries]
 
-        # Prepare encoder inputs (by flattening)
         source_flatten_list: list[torch.Tensor] = []
         mask_flatten_list: list[torch.Tensor] = []
         spatial_shapes_list: list[tuple[int, int]] = []
@@ -498,7 +380,6 @@ class LWDETR(nn.Module, _LWDETR):
 
         topk_coords_logits_list: list[torch.Tensor] = []
 
-        # encoder predictions on the selected top-k proposals, kept undetached for the auxiliary loss
         all_group_enc_logits: list[torch.Tensor] = []
         all_group_enc_coords: list[torch.Tensor] = []
 
@@ -520,8 +401,6 @@ class LWDETR(nn.Module, _LWDETR):
                 1,
                 group_topk_proposals.unsqueeze(-1).repeat(1, 1, 6),
             )
-            # the auxiliary loss supervises only the selected proposals,
-            # so gather the matching class logits as well
             group_topk_logits_undetach = torch.gather(
                 group_enc_outputs_class,
                 1,
@@ -530,7 +409,6 @@ class LWDETR(nn.Module, _LWDETR):
             all_group_enc_logits.append(group_topk_logits_undetach)
             all_group_enc_coords.append(group_topk_coords_logits_undetach)
 
-            # the decoder consumes detached proposals as initial reference points
             topk_coords_logits_list.append(group_topk_coords_logits_undetach.detach())
 
         topk_coords_logits = torch.cat(topk_coords_logits_list, 1)
@@ -562,7 +440,6 @@ class LWDETR(nn.Module, _LWDETR):
             out["logits"] = logits
 
         if target is None or return_preds:
-            # Disable for torch.compile compatibility
             @torch.compiler.disable
             def _postprocess(logits, boxes):
                 return self.postprocessor(logits, boxes)
@@ -570,17 +447,10 @@ class LWDETR(nn.Module, _LWDETR):
             out["preds"] = _postprocess(logits.detach().cpu().numpy(), pred_boxes.detach().cpu().numpy())
 
         if target is not None:
-            # Build target
             processed_targets = self.build_target(target, self.class_names)
 
-            # ProbIoU is computed in pixel coordinates
             box_scale = float(max(input.shape[-2], input.shape[-1]))
 
-            # Every prediction set supervised by the loss, each holding (B, num_queries, ...) tensors:
-            # the final decoder layer split by group, the intermediate decoder layers split by group
-            # (`intermediate_reference_points[i]` is the reference INPUT to decoder layer i) and the selected
-            # encoder proposals of every group. They are all weighted 1 / group_detr, so they can be matched and
-            # scored in one batched pass instead of one Hungarian matching per (set, sample).
             logits_sets = list(logits.chunk(group_detr, dim=1))
             boxes_sets = list(pred_boxes.chunk(group_detr, dim=1))
             for i in range(intermediate.shape[0] - 1):
@@ -612,35 +482,6 @@ class LWDETR(nn.Module, _LWDETR):
         iou_loss_weight: float = 2.0,
         box_scale: float = 1024.0,
     ) -> torch.Tensor:
-        """Compute the LW-DETR loss for oriented bounding boxes.
-
-        Predictions are matched one-to-one to the ground truth boxes with Hungarian matching,
-        using a cost combining a focal-style classification cost, an L1 box cost
-        and a (negated) ProbIoU cost. The loss then consists of:
-
-        - an IoU-aware binary cross-entropy (IA-BCE) classification loss, as described in the LW-DETR paper,
-          where the target of a matched (query, class) pair is `p**alpha * IoU**(1 - alpha)` and the rotated
-          ProbIoU is used as IoU measure
-        - an L1 regression loss on the normalized (cx, cy, w, h) of the matched pairs
-        - a ProbIoU loss (1 - ProbIoU) on the matched oriented boxes, computed in absolute pixel
-          coordinates (as in O2-RT-DETR). The box rotation is supervised solely through this term:
-          ProbIoU is differentiable w.r.t. the angle even for non-overlapping boxes.
-
-        All terms are normalized by the number of ground truth boxes in the batch.
-
-        Args:
-            logits: (B, Q, C) tensor containing the predicted class logits for each query
-            pred_boxes: (B, Q, 6) tensor containing the predicted boxes (cx, cy, w, h, sinθ, cosθ) for each query
-            targets: list of B dictionaries with keys "boxes" ((N, 6) array in OBB format)
-                and "labels" ((N,) array of class indices)
-            cls_loss_weight: weight of the classification loss
-            l1_loss_weight: weight of the L1 box regression loss
-            iou_loss_weight: weight of the ProbIoU loss
-            box_scale: image size used to rescale normalized boxes to pixel coordinates for ProbIoU computation
-
-        Returns:
-            loss: the computed loss value
-        """
         return self._compute_sets_loss(
             logits.float().unsqueeze(0),
             pred_boxes.float().unsqueeze(0),
@@ -655,12 +496,6 @@ class LWDETR(nn.Module, _LWDETR):
     def _pad_targets(
         targets: list[dict[str, np.ndarray]], device: torch.device
     ) -> tuple[torch.Tensor, torch.Tensor, list[int]]:
-        """Stack the per-sample targets into padded tensors with a single host-to-device transfer.
-
-        Returns:
-            boxes: (B, Nmax, 6) float tensor (zero padded), labels: (B, Nmax) long tensor (zero padded),
-            counts: number of real boxes of every sample
-        """
         counts = [int(np.asarray(sample["labels"]).size) for sample in targets]
         n_max = max(max(counts), 1)
         boxes = np.zeros((len(targets), n_max, 6), dtype=np.float32)
@@ -670,7 +505,7 @@ class LWDETR(nn.Module, _LWDETR):
                 boxes[b, :n] = np.asarray(sample["boxes"], dtype=np.float32).reshape(-1, 6)
                 labels[b, :n] = np.asarray(sample["labels"], dtype=np.int64).reshape(-1)
         packed = torch.from_numpy(np.concatenate([boxes.reshape(len(targets), -1), labels.astype(np.float32)], 1))
-        packed = packed.to(device)  # one transfer for boxes and labels
+        packed = packed.to(device)
         boxes_t = packed[:, : n_max * 6].reshape(len(targets), n_max, 6)
         labels_t = packed[:, n_max * 6 :].long()
         return boxes_t, labels_t, counts
@@ -686,60 +521,33 @@ class LWDETR(nn.Module, _LWDETR):
         box_scale: float = 1024.0,
         set_weight: float = 1.0,
     ) -> torch.Tensor:
-        """Batched version of `compute_loss` over S prediction sets sharing the same targets.
-
-        The Hungarian costs of every (set, sample) pair are computed on the device in one go and copied to the
-        host once; the matched pairs are then scored with a handful of vectorized operations. The result equals
-        `set_weight * sum(compute_loss(logits[s], pred_boxes[s], targets) for s in range(S))` up to float
-        summation order, without the S * B device synchronizations of the per-set formulation.
-
-        Args:
-            logits: (S, B, Q, C) class logits of every prediction set
-            pred_boxes: (S, B, Q, 6) oriented boxes of every prediction set
-            targets: list of B dictionaries with keys "boxes" ((N, 6) OBB) and "labels" ((N,) class indices)
-            cls_loss_weight: weight of the classification loss
-            l1_loss_weight: weight of the L1 box regression loss
-            iou_loss_weight: weight of the ProbIoU loss
-            box_scale: image size used to rescale normalized boxes to pixel coordinates for ProbIoU computation
-            set_weight: factor applied to the sum of the per-set losses
-
-        Returns:
-            the loss value
-        """
         alpha, gamma, eps = 0.25, 2.0, 1e-8
         device = logits.device
         n_sets, batch_size, _num_queries, _num_classes = logits.shape
 
         tgt_boxes, tgt_labels, counts = self._pad_targets(targets, device)
-        # Number of target boxes in the batch, for loss normalization
         num_boxes = max(sum(counts), 1)
 
         prob = logits.sigmoid()
 
-        # Hungarian matching (one-to-one), independent for every (set, sample) pair but computed together
         with torch.no_grad():
-            # Focal-style classification cost, gathered for the (padded) target labels: (S, B, Q, Nmax)
             neg_cost = (1 - alpha) * prob.pow(gamma) * (-(1 - prob + eps).log())
             pos_cost = alpha * (1 - prob).pow(gamma) * (-(prob + eps).log())
             label_idx = tgt_labels[None, :, None, :].expand(n_sets, -1, prob.shape[2], -1)
             cost_class = pos_cost.gather(-1, label_idx) - neg_cost.gather(-1, label_idx)
 
-            # L1 cost on normalized (cx, cy, w, h)
             cost_bbox = torch.cdist(
                 pred_boxes[..., :4].reshape(n_sets * batch_size, -1, 4),
                 tgt_boxes[None, :, :, :4].expand(n_sets, -1, -1, -1).reshape(n_sets * batch_size, -1, 4),
                 p=1,
             ).reshape(n_sets, batch_size, -1, tgt_boxes.shape[1])
 
-            # Rotated IoU cost, computed in pixel coordinates (also carries the angle signal for the matching)
             cost_iou = -_probiou(
                 pred_boxes, tgt_boxes.unsqueeze(0).expand(n_sets, -1, -1, -1), pairwise=True, scale=box_scale
             )
 
-            cost = (2.0 * cost_class + 5.0 * cost_bbox + 2.0 * cost_iou).cpu().numpy()  # the only sync
+            cost = (2.0 * cost_class + 5.0 * cost_bbox + 2.0 * cost_iou).cpu().numpy()
 
-        # Solve the (small) assignment problems on the host and gather the matched (set, sample, query, target)
-        # quadruplets, then send them back to the device in a single transfer
         matched_set_ids: list[np.ndarray] = []
         matched_sample_ids: list[np.ndarray] = []
         matched_query_ids: list[np.ndarray] = []
@@ -768,7 +576,6 @@ class LWDETR(nn.Module, _LWDETR):
         matched_tgt_boxes = tgt_boxes[sample_ids, target_ids_t]
         matched_tgt_labels = tgt_labels[sample_ids, target_ids_t]
 
-        # IoU-aware BCE classification loss (IA-BCE)
         pos_weights = torch.zeros_like(logits)
         neg_weights = prob.pow(gamma)
         if len(set_ids) > 0:
@@ -783,9 +590,7 @@ class LWDETR(nn.Module, _LWDETR):
         loss = cls_loss_weight * cls_loss.sum() / num_boxes
 
         if len(set_ids) > 0:
-            # L1 loss on normalized (cx, cy, w, h)
             l1_loss = F.l1_loss(matched_pred_boxes[:, :4], matched_tgt_boxes[:, :4], reduction="sum") / num_boxes
-            # ProbIoU loss on the whole oriented box (position, size and rotation), in pixel coordinates
             probiou_loss = (1 - _probiou(matched_pred_boxes, matched_tgt_boxes, scale=box_scale)).sum() / num_boxes
             loss = loss + l1_loss_weight * l1_loss + iou_loss_weight * probiou_loss
 
@@ -799,14 +604,12 @@ def _lw_detr(
     ignore_keys: list[str] | None = None,
     **kwargs: Any,
 ) -> LWDETR:
-    # Patch the config
     kwargs["class_names"] = kwargs.get("class_names", default_cfgs[arch].get("class_names", []))
 
     _cfg = deepcopy(default_cfgs[arch])
     _cfg["class_names"] = sorted(kwargs["class_names"])
     kwargs.pop("class_names")
 
-    # Build the feature extractor
     backbone = backbone_fn(  # type: ignore[call-arg]
         False,
         include_top=False,
@@ -815,17 +618,13 @@ def _lw_detr(
     )
     feat_extractor = LWDETRBackbone(encoder_fn=backbone)
 
-    # Build the model
     model = LWDETR(
         feat_extractor,
         cfg=_cfg,
         class_names=_cfg["class_names"],
         **kwargs,
     )
-    # Load pretrained parameters
     if pretrained:
-        # The number of class_names is not the same as the number of classes in the pretrained model =>
-        # remove the layer weights
         _ignore_keys = ignore_keys if _cfg["class_names"] != sorted(default_cfgs[arch].get("class_names", [])) else None
         model.from_pretrained(default_cfgs[arch]["url"], ignore_keys=_ignore_keys)
 
@@ -833,22 +632,6 @@ def _lw_detr(
 
 
 def lw_detr_s(pretrained: bool = False, **kwargs: Any) -> LWDETR:
-    """LW-DETR as described in `"LW-DETR: A Transformer Replacement to YOLO for Real-Time Detection"
-    <https://arxiv.org/pdf/2406.03459v1>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import lw_detr_s
-    >>> model = lw_detr_s(pretrained=True).eval()
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the LinkNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _lw_detr(
         "lw_detr_s",
         pretrained,
@@ -864,22 +647,6 @@ def lw_detr_s(pretrained: bool = False, **kwargs: Any) -> LWDETR:
 
 
 def lw_detr_m(pretrained: bool = False, **kwargs: Any) -> LWDETR:
-    """LW-DETR as described in `"LW-DETR: A Transformer Replacement to YOLO for Real-Time Detection"
-    <https://arxiv.org/pdf/2406.03459v1>`_.
-
-    >>> import torch
-    >>> from runeocr.engine.models import lw_detr_m
-    >>> model = lw_detr_m(pretrained=True).eval()
-    >>> input_tensor = torch.rand((1, 3, 1024, 1024), dtype=torch.float32)
-    >>> out = model(input_tensor)
-
-    Args:
-        pretrained: If True, returns a model pre-trained on our text detection dataset
-        **kwargs: keyword arguments of the LinkNet architecture
-
-    Returns:
-        text detection architecture
-    """
     return _lw_detr(
         "lw_detr_m",
         pretrained,

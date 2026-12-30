@@ -1,5 +1,3 @@
-"""HTTP service: upload a file, get its content back. Run with `uvicorn runeocr.api:app`."""
-
 from __future__ import annotations
 
 import os

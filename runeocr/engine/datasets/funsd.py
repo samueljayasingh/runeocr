@@ -1,7 +1,3 @@
-
-
-
-
 import json
 import os
 from pathlib import Path
@@ -17,25 +13,6 @@ __all__ = ["FUNSD"]
 
 
 class FUNSD(VisionDataset):
-    """FUNSD dataset from `"FUNSD: A Dataset for Form Understanding in Noisy Scanned Documents"
-    <https://arxiv.org/pdf/1905.13538.pdf>`_.
-
-    .. image:: weights://
-        :align: center
-
-    >>> from runeocr.engine.datasets import FUNSD
-    >>> train_set = FUNSD(train=True, download=True)
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        train: whether the subset should be the training one
-        use_polygons: whether polygons should be considered as rotated bounding box (instead of straight ones)
-        recognition_task: whether the dataset should be used for recognition task
-        detection_task: whether the dataset should be used for detection task
-        **kwargs: keyword arguments from `VisionDataset`.
-    """
-
     URL = "https://guillaumejaume.github.io/FUNSD/dataset.zip"
     SHA256 = "c31735649e4f441bcbb4fd0f379574f7520b42286e80b01d80b445649d54761f"
     FILE_NAME = "funsd.zip"
@@ -65,16 +42,13 @@ class FUNSD(VisionDataset):
         self.train = train
         np_dtype = np.float32
 
-        # Use the subset
         subfolder = os.path.join("dataset", "training_data" if train else "testing_data")
 
-        # # list images
         tmp_root = os.path.join(self.root, subfolder, "images")
         self.data: list[tuple[str | np.ndarray, str | dict[str, Any] | np.ndarray]] = []
         for img_path in tqdm(
             iterable=os.listdir(tmp_root), desc="Preparing and Loading FUNSD", total=len(os.listdir(tmp_root))
         ):
-            # File existence check
             if not os.path.exists(os.path.join(tmp_root, img_path)):
                 raise FileNotFoundError(f"unable to locate {os.path.join(tmp_root, img_path)}")
 
@@ -90,7 +64,6 @@ class FUNSD(VisionDataset):
             ]
             text_targets, box_targets = zip(*_targets)
             if use_polygons:
-                # xmin, ymin, xmax, ymax -> (x, y) coordinates of top left, top right, bottom right, bottom left corners
                 box_targets = [  # type: ignore[assignment]
                     [
                         [box[0], box[1]],
@@ -106,7 +79,6 @@ class FUNSD(VisionDataset):
                     img_path=os.path.join(tmp_root, img_path), geoms=np.asarray(box_targets, dtype=np_dtype)
                 )
                 for crop, label in zip(crops, list(text_targets)):
-                    # filter labels with unknown characters
                     if not any(char in label for char in ["☑", "☐", "\u03bf", "\uf703", "\uf702", " "]):
                         self.data.append((crop, label.replace("–", "-")))
             elif detection_task:

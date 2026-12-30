@@ -1,7 +1,3 @@
-
-
-
-
 import glob
 import os
 from typing import Any
@@ -18,30 +14,9 @@ __all__ = ["SynthText"]
 
 
 class SynthText(VisionDataset):
-    """SynthText dataset from `"Synthetic Data for Text Localisation in Natural Images"
-    <https://arxiv.org/abs/1604.06646>`_ | `"repository" <https://github.com/ankush-me/SynthText>`_ |
-    `"website" <https://www.robots.ox.ac.uk/~vgg/data/scenetext/>`_.
-
-    .. image:: weights://
-        :align: center
-
-    >>> from runeocr.engine.datasets import SynthText
-    >>> train_set = SynthText(train=True, download=True)
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        train: whether the subset should be the training one
-        use_polygons: whether polygons should be considered as rotated bounding box (instead of straight ones)
-        recognition_task: whether the dataset should be used for recognition task
-        detection_task: whether the dataset should be used for detection task
-        **kwargs: keyword arguments from `VisionDataset`.
-    """
-
     URL = "https://thor.robots.ox.ac.uk/~vgg/data/scenetext/SynthText.zip"
     SHA256 = "28ab030485ec8df3ed612c568dd71fb2793b9afbfa3a9d9c6e792aef33265bf1"
 
-    # filter corrupted or missing images
     BLACKLIST = (
         "67/fruits_129_",
         "194/window_19_",
@@ -73,9 +48,7 @@ class SynthText(VisionDataset):
         self.data: list[tuple[str | np.ndarray, str | dict[str, Any] | np.ndarray]] = []
         np_dtype = np.float32
 
-        # Load mat data
         tmp_root = os.path.join(self.root, "SynthText") if self.SHA256 else self.root
-        # define folder to write SynthText recognition dataset
         reco_folder_name = "SynthText_recognition_train" if self.train else "SynthText_recognition_test"
         reco_folder_name = "Poly_" + reco_folder_name if use_polygons else reco_folder_name
         reco_folder_path = os.path.join(tmp_root, reco_folder_name)
@@ -98,12 +71,10 @@ class SynthText(VisionDataset):
         for img_path, word_boxes, txt in tqdm(
             iterable=zip(paths, boxes, labels), desc="Preparing and Loading SynthText", total=len(paths)
         ):
-            # File existence check
             if not os.path.exists(os.path.join(tmp_root, img_path[0])):
                 raise FileNotFoundError(f"unable to locate {os.path.join(tmp_root, img_path[0])}")
 
             labels = [elt for word in txt.tolist() for elt in word.split()]
-            # (x, y) coordinates of top left, top right, bottom right, bottom left corners
             word_boxes = (
                 word_boxes.transpose(2, 1, 0)
                 if word_boxes.ndim == 3
@@ -111,7 +82,6 @@ class SynthText(VisionDataset):
             )
 
             if not use_polygons:
-                # xmin, ymin, xmax, ymax
                 word_boxes = np.concatenate((word_boxes.min(axis=1), word_boxes.max(axis=1)), axis=1)
 
             if recognition_task:
@@ -124,7 +94,6 @@ class SynthText(VisionDataset):
                         and len(label) < 30
                         and " " not in label
                     ):
-                        # write data to disk
                         with open(os.path.join(reco_folder_path, f"{reco_images_counter}.txt"), "w") as f:
                             f.write(label)
                             tmp_img = Image.fromarray(crop)

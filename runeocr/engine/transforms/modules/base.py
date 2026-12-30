@@ -1,7 +1,3 @@
-
-
-
-
 import math
 import random
 from collections.abc import Callable
@@ -27,19 +23,6 @@ __all__ = [
 
 
 class SampleCompose(NestedObject):
-    """Implements a wrapper that will apply transformations sequentially on both image and target
-
-    >>> import numpy as np
-    >>> import torch
-    >>> from runeocr.engine.transforms import SampleCompose, ImageTransform, ColorInversion, RandomRotate
-    >>> from runeocr.engine.utils import Sample
-    >>> transfos = SampleCompose([ImageTransform(ColorInversion((32, 32))), RandomRotate(30)])
-    >>> out, out_boxes = transfos(Sample(image=torch.rand(8, 64, 64, 3), target=np.zeros((2, 4))))
-
-    Args:
-        transforms: list of transformation modules
-    """
-
     _children_names: list[str] = ["sample_transforms"]
 
     def __init__(self, transforms: list[Callable[[Sample], Sample]]) -> None:
@@ -52,18 +35,6 @@ class SampleCompose(NestedObject):
 
 
 class ImageTransform(NestedObject):
-    """Implements a transform wrapper to turn an image-only transformation into an image+target transform
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import ImageTransform, ColorInversion
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = ImageTransform(ColorInversion((32, 32)))
-    >>> out = transfo(Sample(image=torch.rand(8, 64, 64, 3)))
-
-    Args:
-        transform: the image transformation module to wrap
-    """
-
     _children_names: list[str] = ["img_transform"]
 
     def __init__(self, transform: Callable[[Any], Any]) -> None:
@@ -75,19 +46,6 @@ class ImageTransform(NestedObject):
 
 
 class ImageTorchvisionTransform(NestedObject):
-    """Implements a transform wrapper to turn a torchvision image-only transformation into an image+target transform
-
-    >>> import torch
-    >>> from torchvision import transforms
-    >>> from runeocr.engine.transforms import ImageTorchvisionTransform
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = ImageTorchvisionTransform(transforms.ColorJitter(brightness=0.5))
-    >>> out, _ = transfo(Sample(image=torch.rand(8, 64, 64, 3)))
-
-    Args:
-        transform: the torchvision image transformation module to wrap
-    """
-
     _children_names: list[str] = ["img_transform"]
 
     def __init__(self, transform: Callable[[Any], Any]) -> None:
@@ -99,19 +57,6 @@ class ImageTorchvisionTransform(NestedObject):
 
 
 class ColorInversion(NestedObject):
-    """Applies the following tranformation to a tensor (image or batch of images):
-    convert to grayscale, colorize (shift 0-values randomly), and then invert colors
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import ColorInversion
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = ColorInversion(min_val=0.6)
-    >>> out = transfo(Sample(image=torch.rand(8, 64, 64, 3)))
-
-    Args:
-        min_val: range [min_val, 1] to colorize RGB pixels
-    """
-
     def __init__(self, min_val: float = 0.5) -> None:
         self.min_val = min_val
 
@@ -124,18 +69,6 @@ class ColorInversion(NestedObject):
 
 
 class OneOf(NestedObject):
-    """Randomly apply one of the input transformations
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import OneOf, JpegQuality, Gamma
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = OneOf([JpegQuality(), Gamma()])
-    >>> out = transfo(Sample(image=torch.rand(1, 64, 64, 3)))
-
-    Args:
-        transforms: list of transformations, one only will be picked
-    """
-
     _children_names: list[str] = ["transforms"]
 
     def __init__(self, transforms: list[Callable[[Sample], Sample]]) -> None:
@@ -147,19 +80,6 @@ class OneOf(NestedObject):
 
 
 class RandomApply(NestedObject):
-    """Apply with a probability p the input transformation
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomApply, Gamma
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = RandomApply(Gamma(), p=.5)
-    >>> out = transfo(Sample(image=torch.rand(1, 64, 64, 3), target=np.array([[0.1, 0.1, 0.9, 0.9]]), mask=None))
-
-    Args:
-        transform: transformation to apply
-        p: probability to apply
-    """
-
     def __init__(self, transform: Callable[[Sample], Sample], p: float = 0.5) -> None:
         self.transform = transform
         self.p = p
@@ -174,21 +94,6 @@ class RandomApply(NestedObject):
 
 
 class RandomRotate(NestedObject):
-    """Randomly rotate a tensor image and its boxes
-
-    .. image:: weights://
-        :align: center
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomRotate
-    >>> transfo = RandomRotate(max_angle=30, expand=True)
-    >>> out = transfo(Sample(image=torch.rand(1, 64, 64, 3), target=np.array([[0.1, 0.1, 0.9, 0.9]]), mask=None))
-
-    Args:
-        max_angle: maximum angle for rotation, in degrees. Angles will be uniformly picked in [-max_angle, max_angle]
-        expand: whether the image should be padded before the rotation
-    """
-
     def __init__(self, max_angle: float = 5.0, expand: bool = False) -> None:
         self.max_angle = max_angle
         self.expand = expand
@@ -209,7 +114,6 @@ class RandomRotate(NestedObject):
         is_kept = (r_polys.max(1) > r_polys.min(1)).sum(1) == 2
         r_polys = r_polys[is_kept]
 
-        # convert back if input was boxes
         if not is_polygon:
             x1y1 = r_polys.min(axis=1)
             x2y2 = r_polys.max(axis=1)
@@ -229,7 +133,6 @@ class RandomRotate(NestedObject):
             r_mask, _ = F.rotate_sample(
                 mask.unsqueeze(0), np.array([[0, 0, 1, 1]], dtype=np.float32), angle, self.expand
             )
-            # Remove the axis added for the rotation, so the mask keeps its shape like in the other transforms
             r_mask = r_mask.squeeze(0)
 
         if target is None:
@@ -249,7 +152,6 @@ class RandomRotate(NestedObject):
                     rotated_img = r_img
                 rotated_targets[cls_name] = r_arr
 
-            # Every class may be empty: the image (and its mask) still have to be rotated
             final_img = rotated_img if rotated_img is not None else self._rotate_image_only(img, angle)
             return sample.replace(image=final_img, mask=r_mask, target=rotated_targets)
 
@@ -261,19 +163,6 @@ class RandomRotate(NestedObject):
 
 
 class RandomCrop(NestedObject):
-    """Randomly crop a tensor image and its boxes
-
-    >>> import torch
-    >>> from runeocr.engine.transforms import RandomCrop
-    >>> from runeocr.engine.utils import Sample
-    >>> transfo = RandomCrop(scale=(0.5, 1.0), ratio=(0.75, 1.33))
-    >>> out = transfo(Sample(image=torch.rand(1, 64, 64, 3), target=np.array([[0.1, 0.1, 0.9, 0.9]]), mask=None))
-
-    Args:
-        scale: tuple of floats, relative (min_area, max_area) of the crop
-        ratio: tuple of float, relative (min_ratio, max_ratio) where ratio = h/w
-    """
-
     def __init__(self, scale: tuple[float, float] = (0.08, 1.0), ratio: tuple[float, float] = (0.75, 1.33)) -> None:
         self.scale = scale
         self.ratio = ratio
@@ -303,11 +192,9 @@ class RandomCrop(NestedObject):
             crop_w = crop_box[2] - crop_box[0]
             crop_h = crop_box[3] - crop_box[1]
 
-            # Reproject coordinates into cropped frame
             cropped_polys[..., 0] = (cropped_polys[..., 0] - crop_box[0]) / crop_w
             cropped_polys[..., 1] = (cropped_polys[..., 1] - crop_box[1]) / crop_h
 
-            # Keep polygons with at least partial visibility
             poly_min = np.min(cropped_polys, axis=1)
             poly_max = np.max(cropped_polys, axis=1)
             is_kept = (poly_max[:, 0] > 0) & (poly_min[:, 0] < 1) & (poly_max[:, 1] > 0) & (poly_min[:, 1] < 1)
@@ -318,7 +205,6 @@ class RandomCrop(NestedObject):
 
             return cropped_img, np.clip(cropped_polys, 0, 1)
 
-        # For detection boxes, we can directly crop and clip them
         cropped_img, crop_boxes = F.crop_detection(img, target, crop_box)
 
         if crop_boxes.shape[0] == 0:
@@ -392,7 +278,6 @@ class RandomCrop(NestedObject):
             return sample.replace(image=cropped_img, mask=r_mask, target=cropped_targets)
 
         if len(target) == 0:
-            # Same as a dict target without any box: keep the sample as is
             return sample.replace(image=img, mask=mask, target=target.copy())
 
         c_img, c_target = self._crop_array(img, target, crop_box)

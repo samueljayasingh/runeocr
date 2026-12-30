@@ -1,7 +1,3 @@
-
-
-
-
 from typing import Any
 
 from runeocr.engine.models.utils import _CompiledModule
@@ -44,17 +40,14 @@ def _orientation_predictor(
     arch: Any, pretrained: bool, model_type: str, disabled: bool = False, **kwargs: Any
 ) -> OrientationPredictor:
     if disabled:
-        # Case where the orientation predictor is disabled
         return OrientationPredictor(None, None, chunk_size=kwargs.get("chunk_size", 32))
 
     if isinstance(arch, str):
         if arch not in ORIENTATION_ARCHS:
             raise ValueError(f"unknown architecture '{arch}'")
 
-        # Load directly classifier from backbone
         _model = classification.__dict__[arch](pretrained=pretrained)
     else:
-        # Adding the type for torch compiled models to the allowed architectures
         allowed_archs = [classification.MobileNetV3, _CompiledModule]
 
         if not isinstance(arch, tuple(allowed_archs)):
@@ -64,7 +57,6 @@ def _orientation_predictor(
     kwargs["mean"] = kwargs.get("mean", _model.cfg["mean"])
     kwargs["std"] = kwargs.get("std", _model.cfg["std"])
     kwargs["batch_size"] = kwargs.get("batch_size", 128 if model_type == "crop" else 4)
-    # Crops are much smaller than pages: many more of them fit in memory at once
     chunk_size = kwargs.pop("chunk_size", 1024 if model_type == "crop" else 32)
     input_shape = _model.cfg["input_shape"][1:]
     predictor = OrientationPredictor(
@@ -78,48 +70,10 @@ def _orientation_predictor(
 def crop_orientation_predictor(
     arch: Any = "mobilenet_v3_small_crop_orientation", pretrained: bool = False, batch_size: int = 128, **kwargs: Any
 ) -> OrientationPredictor:
-    """Crop orientation classification architecture.
-
-    >>> import numpy as np
-    >>> from runeocr.engine.models import crop_orientation_predictor
-    >>> model = crop_orientation_predictor(arch='mobilenet_v3_small_crop_orientation', pretrained=True)
-    >>> input_crop = (255 * np.random.rand(256, 256, 3)).astype(np.uint8)
-    >>> out = model([input_crop])
-
-    Args:
-        arch: name of the architecture to use (e.g. 'mobilenet_v3_small_crop_orientation')
-        pretrained: If True, returns a model pre-trained on our recognition crops dataset
-        batch_size: number of samples the model processes in parallel
-        chunk_size: maximum number of crops decoded and processed at once (1024 by default): longer inputs and
-            lazy page sources (cf. `DocumentFile.from_images(..., lazy=True)`) are processed chunk by chunk
-        **kwargs: keyword arguments to be passed to the OrientationPredictor
-
-    Returns:
-        OrientationPredictor
-    """
     return _orientation_predictor(arch=arch, pretrained=pretrained, batch_size=batch_size, model_type="crop", **kwargs)
 
 
 def page_orientation_predictor(
     arch: Any = "mobilenet_v3_small_page_orientation", pretrained: bool = False, batch_size: int = 4, **kwargs: Any
 ) -> OrientationPredictor:
-    """Page orientation classification architecture.
-
-    >>> import numpy as np
-    >>> from runeocr.engine.models import page_orientation_predictor
-    >>> model = page_orientation_predictor(arch='mobilenet_v3_small_page_orientation', pretrained=True)
-    >>> input_page = (255 * np.random.rand(512, 512, 3)).astype(np.uint8)
-    >>> out = model([input_page])
-
-    Args:
-        arch: name of the architecture to use (e.g. 'mobilenet_v3_small_page_orientation')
-        pretrained: If True, returns a model pre-trained on our recognition crops dataset
-        batch_size: number of samples the model processes in parallel
-        chunk_size: maximum number of pages decoded and processed at once (32 by default): longer inputs and
-            lazy page sources (cf. `DocumentFile.from_images(..., lazy=True)`) are processed chunk by chunk
-        **kwargs: keyword arguments to be passed to the OrientationPredictor
-
-    Returns:
-        OrientationPredictor
-    """
     return _orientation_predictor(arch=arch, pretrained=pretrained, batch_size=batch_size, model_type="page", **kwargs)

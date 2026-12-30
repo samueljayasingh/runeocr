@@ -1,7 +1,3 @@
-
-
-
-
 from typing import Any
 
 import cv2
@@ -23,27 +19,6 @@ default_cfgs: dict[str, dict[str, Any]] = {
 
 
 class ArtefactDetector(_BasePredictor):
-    """
-    A class to detect artefacts in images
-
-    >>> from runeocr.engine.io import DocumentFile
-    >>> from runeocr.engine.contrib.artefacts import ArtefactDetector
-    >>> doc = DocumentFile.from_images(["path/to/image.jpg"])
-    >>> detector = ArtefactDetector()
-    >>> results = detector(doc)
-
-    Args:
-        arch: the architecture to use
-        batch_size: the batch size to use
-        model_path: the path to the model to use
-        labels: the labels to use
-        input_shape: the input shape to use
-        mask_labels: the mask labels to use
-        conf_threshold: the confidence threshold to use
-        iou_threshold: the intersection over union threshold to use
-        **kwargs: additional arguments to be passed to `download_from_url`
-    """
-
     def __init__(
         self,
         arch: str = "yolov8_artefact",
@@ -79,7 +54,6 @@ class ArtefactDetector(_BasePredictor):
                         if max_score >= self.conf_threshold:
                             class_id = np.argmax(classes_scores)
                             x, y, w, h = row[0], row[1], row[2], row[3]
-                            # to rescaled xmin, ymin, xmax, ymax
                             xmin = int((x - w / 2) * width_scale)
                             ymin = int((y - h / 2) * height_scale)
                             xmax = int((x + w / 2) * width_scale)
@@ -91,7 +65,6 @@ class ArtefactDetector(_BasePredictor):
                                 "box": [xmin, ymin, xmax, ymax],
                             })
 
-                    # Filter out overlapping boxes
                     boxes = [res["box"] for res in sample_results]
                     scores = [res["confidence"] for res in sample_results]
                     keep_indices = cv2.dnn.NMSBoxes(boxes, scores, self.conf_threshold, self.iou_threshold)  # type: ignore[arg-type]
@@ -103,17 +76,10 @@ class ArtefactDetector(_BasePredictor):
         return results
 
     def show(self, **kwargs: Any) -> None:
-        """
-        Display the results
-
-        Args:
-            **kwargs: additional keyword arguments to be passed to `plt.show`
-        """
         requires_package("matplotlib", "`.show()` requires matplotlib installed")
         import matplotlib.pyplot as plt
         from matplotlib.patches import Rectangle
 
-        # visualize the results with matplotlib
         if self._results and self._inputs:
             for img, res in zip(self._inputs, self._results):
                 plt.figure(figsize=(10, 10))

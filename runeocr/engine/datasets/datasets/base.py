@@ -1,7 +1,3 @@
-
-
-
-
 import os
 import shutil
 from collections.abc import Callable
@@ -41,11 +37,9 @@ class _AbstractDataset:
         raise NotImplementedError
 
     def __getitem__(self, index: int) -> Sample:
-        # Read image
         img, target = self._read_sample(index)
         mask = None
 
-        # Pre-transforms (format conversion at run-time etc.)
         if self._pre_transforms is not None:
             img, target = self._pre_transforms(img, target)
 
@@ -67,19 +61,6 @@ class _AbstractDataset:
 
 
 class _VisionDataset(_AbstractDataset):
-    """Implements an abstract dataset
-
-    Args:
-        url: URL of the dataset
-        file_name: name of the file once downloaded
-        file_hash: expected SHA256 of the file
-        extract_archive: whether the downloaded file is an archive to be extracted
-        download: whether the dataset should be downloaded if not present on disk
-        overwrite: whether the archive should be re-extracted
-        cache_dir: cache directory
-        cache_subdir: subfolder to use in the cache
-    """
-
     def __init__(
         self,
         url: str,
@@ -101,7 +82,6 @@ class _VisionDataset(_AbstractDataset):
         cache_subdir = "datasets" if cache_subdir is None else cache_subdir
 
         file_name = file_name if isinstance(file_name, str) else os.path.basename(url)
-        # Download the file if not present
         archive_path: str | Path = os.path.join(cache_dir, cache_subdir, file_name)
 
         if not os.path.exists(archive_path) and not download:
@@ -109,7 +89,6 @@ class _VisionDataset(_AbstractDataset):
 
         archive_path = download_from_url(url, file_name, file_hash, cache_dir=cache_dir, cache_subdir=cache_subdir)
 
-        # Extract the archive
         if extract_archive:
             archive_path = Path(archive_path)
             dataset_path = archive_path.parent.joinpath(archive_path.stem)

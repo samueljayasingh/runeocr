@@ -1,7 +1,3 @@
-
-
-
-
 import json
 import os
 from pathlib import Path
@@ -17,35 +13,6 @@ __all__ = ["WILDRECEIPT"]
 
 
 class WILDRECEIPT(AbstractDataset):
-    """
-    WildReceipt dataset from `"Spatial Dual-Modality Graph Reasoning for Key Information Extraction"
-    <https://arxiv.org/abs/2103.14470v1>`_ |
-    `"repository" <https://download.openmmlab.com/mmocr/data/wildreceipt.tar>`_.
-
-    .. image:: weights://
-        :align: center
-
-    >>> # NOTE: You need to download the dataset first.
-    >>> from runeocr.engine.datasets import WILDRECEIPT
-    >>> train_set = WILDRECEIPT(train=True, img_folder="/path/to/wildreceipt/",
-    >>>                     label_path="/path/to/wildreceipt/train.txt")
-    >>> sample = train_set[0]
-    >>> img, target = sample.image, sample.target
-    >>> test_set = WILDRECEIPT(train=False, img_folder="/path/to/wildreceipt/",
-    >>>                    label_path="/path/to/wildreceipt/test.txt")
-    >>> sample = test_set[0]
-    >>> img, target = sample.image, sample.target
-
-    Args:
-        img_folder: folder with all the images of the dataset
-        label_path: path to the annotations file of the dataset
-        train: whether the subset should be the training one
-        use_polygons: whether polygons should be considered as rotated bounding box (instead of straight ones)
-        recognition_task: whether the dataset should be used for recognition task
-        detection_task: whether the dataset should be used for detection task
-        **kwargs: keyword arguments from `AbstractDataset`.
-    """
-
     def __init__(
         self,
         img_folder: str,
@@ -59,14 +26,12 @@ class WILDRECEIPT(AbstractDataset):
         super().__init__(
             img_folder, pre_transforms=convert_target_to_relative if not recognition_task else None, **kwargs
         )
-        # Task check
         if recognition_task and detection_task:
             raise ValueError(
                 "`recognition_task` and `detection_task` cannot be set to True simultaneously. "
                 + "To get the whole dataset with boxes and labels leave both parameters to False."
             )
 
-        # File existence check
         if not os.path.exists(label_path) or not os.path.exists(img_folder):
             raise FileNotFoundError(f"unable to locate {label_path if not os.path.exists(label_path) else img_folder}")
 
@@ -77,7 +42,6 @@ class WILDRECEIPT(AbstractDataset):
 
         with open(label_path, "r") as file:
             data = file.read()
-        # Split the text file into separate JSON strings
         json_strings = data.strip().split("\n")
         box: list[float] | np.ndarray
 
@@ -91,7 +55,6 @@ class WILDRECEIPT(AbstractDataset):
             for annotation in annotations:
                 coordinates = annotation["box"]
                 if use_polygons:
-                    # (x, y) coordinates of top left, top right, bottom right, bottom left corners
                     box = np.array(
                         [
                             [coordinates[0], coordinates[1]],

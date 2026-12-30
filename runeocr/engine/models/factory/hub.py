@@ -1,7 +1,3 @@
-
-
-
-
 # Inspired by: https://github.com/rwightman/pytorch-image-models/blob/master/timm/models/hub.py
 
 import json
@@ -37,14 +33,12 @@ AVAILABLE_ARCHS = {
 
 
 def login_to_hub() -> None:  # pragma: no cover
-    """Login to huggingface hub"""
     access_token = get_token()
     if access_token is not None:
         logger.info("Huggingface Hub token found and valid")
         login(token=access_token)
     else:
         login()
-    # check if git lfs is installed
     try:
         subprocess.call(["git", "lfs", "version"])
     except FileNotFoundError:
@@ -56,21 +50,12 @@ def login_to_hub() -> None:  # pragma: no cover
 
 
 def _save_model_and_config_for_hf_hub(model: Any, save_dir: str, arch: str, task: str) -> None:
-    """Save model and config to disk for pushing to huggingface hub
-
-    Args:
-        model: PyTorch model to be saved
-        save_dir: directory to save model and config
-        arch: architecture name
-        task: task name
-    """
     save_directory = Path(save_dir)
     weights_path = save_directory / "pytorch_model.bin"
     torch.save(model.state_dict(), weights_path)
 
     config_path = save_directory / "config.json"
 
-    # add model configuration
     model_config = model.cfg
     model_config["arch"] = arch
     model_config["task"] = task
@@ -80,20 +65,6 @@ def _save_model_and_config_for_hf_hub(model: Any, save_dir: str, arch: str, task
 
 
 def push_to_hf_hub(model: Any, model_name: str, task: str, **kwargs) -> None:  # pragma: no cover
-    """Save model and its configuration on HF hub
-
-    >>> from runeocr.engine.models import login_to_hub, push_to_hf_hub
-    >>> from runeocr.engine.models.recognition import crnn_mobilenet_v3_small
-    >>> login_to_hub()
-    >>> model = crnn_mobilenet_v3_small(pretrained=True)
-    >>> push_to_hf_hub(model, 'my-model', 'recognition', arch='crnn_mobilenet_v3_small')
-
-    Args:
-        model: PyTorch model to be saved
-        model_name: name of the model which is also the repository name
-        task: task name
-        **kwargs: keyword arguments for push_to_hf_hub
-    """
     run_config = kwargs.get("run_config", None)
     arch = kwargs.get("arch", None)
 
@@ -102,7 +73,6 @@ def push_to_hf_hub(model: Any, model_name: str, task: str, **kwargs) -> None:  #
     if task not in ["classification", "detection", "recognition", "layout", "table_structure", "formula"]:
         raise ValueError("task must be one of classification, detection, recognition, layout, table_structure, formula")
 
-    # default readme
     readme = f"""---
 language: en
 tags:
@@ -147,7 +117,6 @@ tags:
 ```
 """
 
-    # add run configuration to readme if available
     if run_config is not None:
         arch = run_config.arch
         readme += f"""
@@ -166,18 +135,15 @@ tags:
 
     commit_message = f"Add {model_name} model"
 
-    # Create repository
     api = HfApi()
     repo_url = api.create_repo(model_name, token=get_token(), repo_type="model", exist_ok=False)
     full_repo_id = repo_url.repo_id
 
-    # Save model files to a temporary directory
     with tempfile.TemporaryDirectory() as tmp_dir:
         _save_model_and_config_for_hf_hub(model, tmp_dir, arch=arch, task=task)
         readme_path = Path(tmp_dir) / "README.md"
         readme_path.write_text(readme)
 
-        # Upload all files to the hub
         api.upload_folder(
             folder_path=tmp_dir,
             repo_id=full_repo_id,
@@ -188,19 +154,6 @@ tags:
 
 
 def from_hub(repo_id: str, **kwargs: Any):
-    """Instantiate & load a pretrained model from HF hub.
-
-    >>> from runeocr.engine.models import from_hub
-    >>> model = from_hub("org/my-model")
-
-    Args:
-        repo_id: HuggingFace model hub repo
-        kwargs: kwargs of `hf_hub_download` or `snapshot_download`
-
-    Returns:
-        Model loaded with the checkpoint
-    """
-    # Get the config
     with open(hf_hub_download(repo_id, filename="config.json", **kwargs), "rb") as f:
         cfg = json.load(f)
 
@@ -224,9 +177,7 @@ def from_hub(repo_id: str, **kwargs: Any):
     elif task == "formula":
         model = models.formula.__dict__[arch](pretrained=False, input_shape=cfg["input_shape"], vocab=cfg["vocab"])
 
-    # update model cfg
     model.cfg = cfg
-    # load the weights
     weights = hf_hub_download(repo_id, filename="pytorch_model.bin", **kwargs)
     model.from_pretrained(weights)
 
